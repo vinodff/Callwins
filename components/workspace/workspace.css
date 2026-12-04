@@ -214,6 +214,12 @@
 .bd-root .bd-auth-switch { text-align: center; margin: 20px 0 0; font-size: 13px; }
 .bd-auth-switch a { font-weight: 650; color: var(--bd-purple); }
 .bd-google { margin-bottom: 9px; }
+.bd-form .bd-live-confirm { display:flex; align-items:flex-start; gap:8px; font-size:13px; font-weight:500; }
+.bd-live-confirm input { flex:0 0 auto; margin-top:4px; }
+.bd-live-action { margin-top:12px; }
+.bd-live-history { margin-bottom:20px; }
+.bd-live-row { width:100%; background:transparent; color:inherit; text-align:left; font:inherit; border:0; border-bottom:1px solid var(--bd-line); }
+.bd-root .bd-simulation-heading { margin:18px 0 10px; font-size:18px; }
 .bd-password { display: grid; justify-items: start; gap: 8px; padding-top: 18px; margin-top: 18px; border-top: 1px solid var(--bd-line); }
 .bd-mobile, .bd-shade { display: none; }
 .bd-skip, .bd-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

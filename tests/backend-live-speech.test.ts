@@ -1,0 +1,86 @@
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { test } from "node:test";
+import WebSocket from "ws";
+import { createSpeechProvider } from "../lib-live/speech";
+
+class MemorySocket extends EventEmitter {
+  readyState:number=WebSocket.CONNECTING;
+  bufferedAmount=0;
+  messages:{event:string;audio?:string}[]=[];
+  send(value:string,done?:(error?:Error)=>void) {this.messages.push(JSON.parse(value));done?.();}
+  close() {this.readyState=WebSocket.CLOSED;this.emit("close");}
+  terminate() {this.close();}
+  receive(event:Record<string,unknown>) {this.emit("message",Buffer.from(JSON.stringify(event)));}
+}
+const env={SARVAM_API_KEY:"unit-sarvam",CARTESIA_API_KEY:"unit-cartesia",CARTESIA_VOICE_ID:"global-voice",CARTESIA_VOICE_ID_TE:"telugu-voice"};
+test("Saaras v4 queues initial audio, accepts sustained mu-law, emits final utterances and barge-in",()=>{
+  const socket=new MemorySocket();
+  const provider=createSpeechProvider({env,openSocket:(url,options)=>{
+    assert.equal(url.origin,"wss://api.sarvam.ai");assert.equal(url.pathname,"/speech-to-text-realtime/ws");
+    assert.equal(url.searchParams.get("model"),"saaras:v4");assert.equal(url.searchParams.get("language_code"),"te-IN");
+    assert.equal(url.searchParams.get("encoding"),"mulaw");assert.equal(url.searchParams.get("sample_rate"),"8000");
+    assert.equal(options.headers?.["Api-Subscription-Key"],env.SARVAM_API_KEY);return socket as unknown as WebSocket;
+  }});
+  const transcript:string[]=[];let starts=0;let errors=0;
+  const stream=provider.openRecognition("Telugu",{onTranscript:t=>transcript.push(t),onSpeechStart:()=>starts++,onError:()=>errors++});
+  const input=Buffer.from(Array.from({length:9600},(_,i)=>i%256));
+  stream.write(input.subarray(0,160));assert.equal(socket.messages.length,0);
+  socket.readyState=WebSocket.OPEN;socket.receive({event:"session.begin"});stream.write(input.subarray(160));
+  const frames=socket.messages.map(v=>Buffer.from(v.audio!,"base64"));
+  assert(frames.every(frame=>frame.length<=800));assert.deepEqual(Buffer.concat(frames),input);
+  socket.receive({event:"vad.speech_start"});socket.receive({event:"transcript.partial",text:"partial"});
+  socket.receive({event:"transcript.final",text:" నా పేరు అను. "});socket.receive({event:"transcript.final",text:" "});
+  assert.deepEqual(transcript,["నా పేరు అను."]);assert.equal(starts,1);
+  stream.close();stream.close();assert.equal(socket.messages.at(-1)?.event,"end");assert.equal(errors,0);
+});
+test("recognition terminates once on queue overflow or provider error",()=>{
+  for (const reason of ["overflow","disconnected","provider"]) {
+    const socket=new MemorySocket(),errors:Error[]=[];
+    const provider=createSpeechProvider({env,openSocket:()=>socket as unknown as WebSocket});
+    const stream=provider.openRecognition("Hindi",{onTranscript:()=>{},onSpeechStart:()=>{},onError:e=>errors.push(e)});
+    if (reason==="overflow") stream.write(Buffer.alloc(32001));
+    if (reason==="disconnected") socket.close();
+    if (reason==="provider") socket.receive({event:"error",code:"invalid_request",is_fatal:true});
+    stream.close();assert.equal(errors.length,1);assert(!errors[0].message.includes(env.SARVAM_API_KEY));
+  }
+});
+test("Sarvam chat uses the speaking model and returns only visible content",async()=>{
+  const controller=new AbortController();
+  const provider=createSpeechProvider({env,fetch:async(url,init)=>{
+    assert.equal(String(url),"https://api.sarvam.ai/v1/chat/completions");assert.equal(new Headers(init?.headers).get("api-subscription-key"),env.SARVAM_API_KEY);
+    const data=JSON.parse(String(init?.body));assert.equal(data.model,"sarvam-105b-conversations");assert.equal(data.reasoning_effort,null);
+    assert.match(data.messages[0].content,/Hindi/);assert.equal(data.messages.at(-1).content,"नमस्ते");
+    return Response.json({choices:[{message:{content:" नमस्ते जी। ",reasoning_content:"internal trace"}}]});
+  }});
+  const input={brief:"Confirm appointments",language:"Hindi" as const,history:[{role:"user" as const,content:"नमस्ते"}]};
+  assert.equal(await provider.reply(input,controller.signal),"नमस्ते जी।");
+  const empty=createSpeechProvider({env,fetch:async()=>Response.json({choices:[{message:{reasoning_content:"internal trace"}}]})});
+  await assert.rejects(empty.reply(input,controller.signal),/no spoken reply/);
+  controller.abort();await assert.rejects(provider.reply(input,controller.signal),{name:"AbortError"});
+});
+test("Cartesia streams raw 8 kHz mu-law with per-language voice and propagates interruption",async()=>{
+  const controller=new AbortController();
+  let requestSignal:AbortSignal|undefined,cancelled=false;
+  const provider=createSpeechProvider({env,fetch:async(url,init)=>{
+    assert.equal(String(url),"https://api.cartesia.ai/tts/bytes");requestSignal=init?.signal ?? undefined;
+    const headers=new Headers(init?.headers);
+    assert.equal(headers.get("authorization"),"Bearer "+env.CARTESIA_API_KEY);assert.equal(headers.get("Cartesia-Version"),"2026-08-14");
+    const data=JSON.parse(String(init?.body));assert.equal(data.language,"te");assert.equal(data.voice,env.CARTESIA_VOICE_ID_TE);
+    assert.equal(data.model_id,"sonic-3.6");assert.deepEqual(data.output_format,{container:"raw",encoding:"pcm_mulaw",sample_rate:8000});
+    const body=new ReadableStream({start(ctrl){ctrl.enqueue(Uint8Array.from([0xff,0x7f]));},cancel(){cancelled=true;}});
+    return new Response(body,{headers:{"Content-Type":"application/octet-stream"}});
+  }});
+  const chunks=provider.synthesize("నమస్కారం","Telugu",controller.signal)[Symbol.asyncIterator]();
+  assert.deepEqual((await chunks.next()).value,Buffer.from([0xff,0x7f]));
+  controller.abort();assert.equal(requestSignal?.aborted,true);await assert.rejects(chunks.next(),{name:"AbortError"});assert(cancelled);
+});
+test("speech credential and provider failures return errors instead of synthetic answers",async()=>{
+  const offline=createSpeechProvider({env:{},fetch:async()=>{throw Error("Unexpected request");}});
+  assert.throws(()=>offline.openRecognition("English",{onSpeechStart(){},onTranscript(){},onError(){}}),/SARVAM_API_KEY/);
+  const signal=new AbortController().signal;
+  const tts=offline.synthesize("Hello","Hindi",signal)[Symbol.asyncIterator]();await assert.rejects(tts.next(),/voice ID/);
+  const failed=createSpeechProvider({env,fetch:async()=>new Response("restricted",{status:403})});
+  await assert.rejects(failed.synthesize("Hello","Hindi",signal)[Symbol.asyncIterator]().next(),/403/);
+  await assert.rejects(failed.reply({language:"Hindi",brief:"test",history:[]},signal),/403/);
+});

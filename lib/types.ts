@@ -6,6 +6,30 @@ export type Direction = "inbound" | "outbound";
 export interface Profile { id: string; email: string; name: string }
 export interface Agent { id: string; name: string; language: Language; voice: string; brief: string; createdAt: string }
 export interface Contact { id: string; name: string; phone: string; createdAt: string; dnd: boolean; variables?: Record<string,string> }
+export const carrierStatuses = ["queued","ringing","connected","completed","failed","no-answer","busy"] as const;
+export type CarrierStatus = typeof carrierStatuses[number];
+export interface LiveCall {
+  id: string;
+  agentId: string;
+  agentName: string;
+  language: Language;
+  brief: string;
+  name: string;
+  phone: string;
+  createdAt: string;
+  status: "submitting" | "unconfirmed" | CarrierStatus;
+  duration: number;
+  transcript: {speaker:"Agent" | "Contact"; text:string}[];
+  summary?: string;
+  dispatchAttempt: string;
+  dispatchLeaseUntil: number;
+  gatewayId?: string;
+  gatewayProof?: string;
+}
+export type LiveCallView = Pick<LiveCall, "id" | "agentId" | "agentName" | "language" | "name" | "phone" | "createdAt" | "status" | "duration" | "transcript" | "summary"> & {
+  hasReceipt:boolean;
+  retryAt:number;
+};
 export interface Call {
   id: string; agentId: string; agentName: string; contactId: string; name: string; phone: string;
   direction: Direction; source: "test" | "campaign" | "lead"; outcome: Outcome; language: Language;
@@ -31,6 +55,7 @@ export interface Campaign {
 }
 export interface Workspace {
   profile: Profile; agents: Agent[]; contacts: Contact[]; calls: Call[]; campaigns: Campaign[]; leadSecret: string;
+  liveCalls?: LiveCall[];
 }
 export interface ContactInput { name: string; phone: string; variables?:Record<string,string> }
 export type Command =

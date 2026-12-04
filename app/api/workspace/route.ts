@@ -11,7 +11,7 @@ export async function GET(req:NextRequest) {
     auth = await session(req);
     if (!auth.user || !auth.access) throw new ApiError("Sign in to open your workspace.",401);
     const workspace = remoteMode() ? (await remoteWorkspace(auth.user,auth.access)).data : localWorkspace(auth.user.id);
-    return cookies(json(workspace),req,auth);
+    return cookies(json({...workspace,liveCalls:undefined}),req,auth);
   } catch (error) {
     const response=failed(error);
     return auth?.refresh ? cookies(response,req,auth) : response;
@@ -25,7 +25,7 @@ export async function POST(req:NextRequest) {
     if (!auth.user || !auth.access) throw new ApiError("Sign in to update your workspace.",401);
     const cmd = await body(req);
     const workspace = remoteMode() ? await remoteUpdate(auth.user.id,auth.access,s=>mutate(s,cmd),auth.user) : localUpdate(auth.user.id,s=>mutate(s,cmd));
-    return cookies(json(workspace),req,auth);
+    return cookies(json({...workspace,liveCalls:undefined}),req,auth);
   } catch (error) {
     const response = failed(error);
     return auth?.refresh ? cookies(response,req,auth) : response;

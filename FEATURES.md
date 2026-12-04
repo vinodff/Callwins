@@ -16,10 +16,10 @@ The inventory reflects the public site and the visible sign-in screen. Features 
 | 10 | P1 | Workflow walkthroughs, language pages, industry templates and guides | Browser-tested navigation | Public routes |
 | 11 | P1 | Google sign-in and email password recovery | Adapter-tested | Configured Supabase and Google |
 | 12 | P1 | Hosted workspace persistence and account isolation | Verified on hosted Supabase | Supabase Auth, Data API and migrations |
-| 13 | P0 | Inbound and outbound conversations with transcripts and call history | Mock-ready | Live carrier and voice providers |
+| 13 | P0 | Inbound and outbound conversations with transcripts and call history | Simulations available. Outbound live test pilot implemented. | [Vobiz, Sarvam and Cartesia setup](LIVE-CALLS.md) |
 | 14 | P1 | Calendar, CRM, WhatsApp, transfer and signed webhook events | Mock-ready | External integration providers |
 | 15 | P1 | Business numbers and channel capacity | Mock-ready | Carrier, provisioning and KYC |
 | 16 | P1 | Usage and wallet | Mock-ready | Billing provider |
 | 17 | P2 | Carrier, number compliance and live recovery workflows | Provider setup pending | Carrier account and applicable registration |
 
-Verification passed with 24 backend test groups, 6 production Chromium journeys, TypeScript and a production build. All three migrations were exercised on isolated PostgreSQL 18.4 and applied to hosted Supabase. Hosted checks confirmed guest sign-in, persisted lead intake and workspace isolation. Google OAuth and carrier services still require provider configuration for live verification.
+All three migrations were exercised on isolated PostgreSQL 18.4 and applied to hosted Supabase. Hosted checks confirmed guest sign-in, persisted lead intake and workspace isolation. Google OAuth and the live outbound pilot still require provider configuration for live verification.

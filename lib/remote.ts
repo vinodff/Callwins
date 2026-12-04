@@ -19,9 +19,12 @@ function adminCredentials() {
   const access = key.startsWith("sb_secret_") ? undefined : key;
   return {key, access};
 }
-type RemoteUser = { id: string; email?: string; user_metadata?: { name?: string }; is_anonymous?: boolean };
+type RemoteUser = { id: string; email?: string; email_confirmed_at?: string | null; user_metadata?: { name?: string }; is_anonymous?: boolean };
 type SessionResponse = { access_token?: string; refresh_token?: string; user?: RemoteUser };
-export type UserSession = { user: Profile | null; access?: string; refresh?: string; message?: string };
+export type UserSession = { user: Profile | null; access?: string; refresh?: string; message?: string; verifiedEmail?:boolean };
+function confirmedAccount(user:RemoteUser) {
+  return user.is_anonymous!==true && !!user.email && !!user.email_confirmed_at && Number.isFinite(Date.parse(user.email_confirmed_at));
+}
 function profile(user: RemoteUser): Profile {
   return { id: user.id, email: user.email || "", name: user.user_metadata?.name || user.email?.split("@")[0] || "Demo workspace" };
 }
@@ -50,7 +53,10 @@ export async function remoteSign(action: "login" | "signup" | "demo", email: str
 export async function remoteUser(access?: string, refresh?: string): Promise<UserSession> {
   if (access) {
     const res = await request("/auth/v1/user", "GET", access);
-    if (res.ok) return { user: profile(await res.json() as RemoteUser), access };
+    if (res.ok) {
+      const account=await res.json() as RemoteUser;
+      return {user:profile(account),access,verifiedEmail:confirmedAccount(account)};
+    }
     if (![401,403].includes(res.status)) throw new ApiError("Could not verify the session.", 503);
   }
   if (!refresh) return {user:null};
@@ -61,7 +67,7 @@ export async function remoteUser(access?: string, refresh?: string): Promise<Use
   }
   const result: SessionResponse = await res.json();
   if (!result.user || !result.access_token) return {user:null};
-  return { user:profile(result.user), access:result.access_token, refresh:result.refresh_token };
+  return { user:profile(result.user), access:result.access_token, refresh:result.refresh_token, verifiedEmail:confirmedAccount(result.user) };
 }
 export async function remoteLogout(access: string) {
   const res = await request("/auth/v1/logout?scope=local", "POST", access);
@@ -83,7 +89,7 @@ export async function exchangeCode(code:string, verifier:string):Promise<UserSes
   if (!res.ok) throw new ApiError("The authentication link has expired. Please start again.",400);
   const result:SessionResponse=await res.json();
   if (!result.access_token || !result.user) throw new ApiError("Supabase returned an incomplete session.",503);
-  return {user:profile(result.user),access:result.access_token,refresh:result.refresh_token};
+  return {user:profile(result.user),access:result.access_token,refresh:result.refresh_token,verifiedEmail:confirmedAccount(result.user)};
 }
 export async function recoveryPassword(access:string,password:string) {
   const res=await request("/auth/v1/user","PUT",access,{password});

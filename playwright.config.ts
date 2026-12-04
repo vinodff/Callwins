@@ -21,6 +21,7 @@ export default defineConfig({
       SUPABASE_SERVICE_ROLE_KEY:"",
       TAALPOST_PUBLIC_ORIGIN:"",
       TAALPOST_CAMPAIGN_WORKER:"0",
+      TAALPOST_ENABLE_LIVE_CALLS:"false",
       TAALPOST_DB_PATH:join(mkdtempSync(join(tmpdir(),"taalpost-e2e-")),"workspace.sqlite"),
     },
     timeout:120000,

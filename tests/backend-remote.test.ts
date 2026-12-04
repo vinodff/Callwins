@@ -48,7 +48,9 @@ test("Supabase authentication refreshes an expired token and supports confirmati
     assert.equal(url.searchParams.get("grant_type"),"refresh_token");assert.equal(JSON.parse(String(options.body)).refresh_token,"old-refresh");
     return Response.json({user:{...user,user_metadata:{name:user.name}},access_token:"new-access",refresh_token:"new-refresh"});
   });
-  assert.deepEqual(await remoteUser("old-access","old-refresh"),{user,access:"new-access",refresh:"new-refresh"});
+  const refreshed=await remoteUser("old-access","old-refresh");
+  assert.equal(refreshed.verifiedEmail,false,"A refreshed account without an email confirmation cannot authorize live calls.");
+  assert.deepEqual(refreshed,{user,access:"new-access",refresh:"new-refresh",verifiedEmail:false});
   const signup=await remoteSign("signup",user.email,"password",user.name);
   assert.equal(signup.user,null);assert.match(signup.message || "",/confirm/);
 });
