@@ -13,6 +13,7 @@ import type { Workspace } from "../lib/types";
 const dbPath=join(mkdtempSync(join(tmpdir(),"taalpost-test-")),"workspace.sqlite");
 process.env.TAALPOST_DB_PATH=dbPath;
 delete process.env.SUPABASE_URL;delete process.env.SUPABASE_ANON_KEY;delete process.env.SUPABASE_PUBLISHABLE_KEY;
+delete process.env.SUPABASE_SECRET_KEY;delete process.env.SUPABASE_SERVICE_ROLE_KEY;
 function req(path:string,body?:unknown,cookie="",headers:Record<string,string>={}) {
   return new NextRequest("http://localhost:3000"+path,{method:body===undefined ? "GET":"POST",headers:{"Content-Type":"application/json",Cookie:cookie,...headers},body:body===undefined ? undefined:JSON.stringify(body)});
 }
