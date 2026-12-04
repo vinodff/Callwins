@@ -1,6 +1,6 @@
-# Taalpost
+# CallsWins
 
-Taalpost is a multilingual calling workspace. Create an agent, import contacts, rehearse inbound and outbound calls, and review the results. It includes an original public website and voice library.
+CallsWins is a multilingual calling workspace. Create an agent, import contacts, rehearse inbound and outbound calls, and review the results. It includes an original public website and voice library.
 
 ## Run locally
 
@@ -11,7 +11,7 @@ npm ci
 npm run dev
 ```
 
-Open [Taalpost](http://127.0.0.1:3000). Choose **Start free** and **Try a demo workspace** for a private demo with a sample agent. Choose **Create account** for an empty workspace with password sign-in. Local accounts, calls and campaigns are saved in `.taalpost/workspace.sqlite`. Public requests are stored in `.taalpost/requests.sqlite` unless the database path is overridden.
+Open [CallsWins](http://127.0.0.1:3000). Choose **Start free** and **Try a demo workspace** for a private demo with a sample agent. Choose **Create account** for an empty workspace with password sign-in. Local accounts, calls and campaigns are saved in `.taalpost/workspace.sqlite`. Public requests are stored in `.taalpost/requests.sqlite` unless the database path is overridden.
 
 ## Supabase
 

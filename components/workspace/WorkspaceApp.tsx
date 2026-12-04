@@ -146,7 +146,7 @@ export function WorkspaceApp({ section, campaignWorker }: { section: Section; ca
       <div className="bd-side-top"><Brand /><button ref={closeDrawerButton} className="bd-icon bd-mobile" onClick={() => setDrawer(false)} aria-label="Close menu"><X size={18}/></button></div>
       <div className="bd-nav-caption">Workspace</div>
       <nav>{nav.map(({ id, label, icon: Icon }) => <Link key={id} aria-current={section === id ? "page" : undefined} className={section === id ? "active" : ""} href={sectionHref(id)} onClick={() => setDrawer(false)}><Icon size={18}/>{label}</Link>)}</nav>
-      <div className="bd-sidebar-foot"><span className="bd-avatar">{data?.profile.name.slice(0,1).toUpperCase() || "T"}</span><div><b>{data?.profile.name || "Workspace"}</b><small>Personal workspace</small></div><button className="bd-icon" onClick={() => void logout()} aria-label="Sign out" title="Sign out"><LogOut size={16}/></button></div>
+      <div className="bd-sidebar-foot"><span className="bd-avatar">{data?.profile.name.slice(0,1).toUpperCase() || "W"}</span><div><b>{data?.profile.name || "Workspace"}</b><small>Personal workspace</small></div><button className="bd-icon" onClick={() => void logout()} aria-label="Sign out" title="Sign out"><LogOut size={16}/></button></div>
     </aside>
     <main id="workspace-main" inert={drawer} className="bd-main">
       <div className="bd-topbar"><div><button ref={openDrawerButton} className="bd-mobile bd-icon" aria-label="Open navigation" aria-expanded={drawer} onClick={() => setDrawer(true)}><Menu size={20}/></button><span>Workspace</span><ChevronRight size={14}/><strong>{selected.label}</strong></div><span className="bd-sim"><span className="bd-dot"/> {live.enabled ? "Live tests enabled" : "Simulation mode"}</span></div>

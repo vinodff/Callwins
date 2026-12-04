@@ -84,7 +84,7 @@ export function AuthScreen({ mode }: { mode: "login" | "signup" }) {
         <p>Make every<br />conversation <em>count.</em></p>
         <div className="bd-auth-wave" aria-hidden>{Array.from({length: 37}, (_, i) => <i key={i} style={{height: Math.round(12 + Math.abs(Math.sin(i * .31) * Math.cos(i * .87)) * 65) + "px"}} />)}</div>
       </div>
-      <small>Taalpost · Voice operations</small>
+      <small>CallsWins · Voice operations</small>
     </aside>
     <section className="bd-auth-main"><Link className="bd-back" href="/"><ArrowLeft size={16} /> Back to home</Link>
       <div className="bd-auth-form"><span className="bd-auth-icon"><AudioLines size={26}/></span>
@@ -102,7 +102,7 @@ export function AuthScreen({ mode }: { mode: "login" | "signup" }) {
         {ordinary ? <><div className="bd-or"><span>or</span></div>
         {capabilities.google && <button className="bd-btn bd-secondary full bd-google" onClick={google} disabled={!ready || !!busy}>Continue with Google</button>}
         <button className="bd-btn bd-secondary full" onClick={() => void submit("demo", {})} disabled={!ready || !!busy}>{busy === "demo" ? <LoaderCircle className="bd-spin" size={15}/> : <Play size={15}/>} Try a demo workspace</button>
-        <p className="bd-auth-switch">{signup ? "Already have an account? " : "New to Taalpost? "}<Link href={(signup ? "/login" : "/signup") + query}>{signup ? "Sign in" : "Create an account"}</Link></p></> : <p className="bd-auth-switch"><button type="button" className="bd-textlink" onClick={()=>{setFormMode("login");setNotice("");setError("");setQuery("");window.history.replaceState(null,"","/login");}}>Return to sign in</button></p>}
+        <p className="bd-auth-switch">{signup ? "Already have an account? " : "New to CallsWins? "}<Link href={(signup ? "/login" : "/signup") + query}>{signup ? "Sign in" : "Create an account"}</Link></p></> : <p className="bd-auth-switch"><button type="button" className="bd-textlink" onClick={()=>{setFormMode("login");setNotice("");setError("");setQuery("");window.history.replaceState(null,"","/login");}}>Return to sign in</button></p>}
       </div>
     </section>
   </main>;
