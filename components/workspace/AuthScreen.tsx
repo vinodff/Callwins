@@ -1,0 +1,109 @@
+"use client";
+
+import { useEffect, useState, type FormEvent } from "react";
+import Link from "next/link";
+import { ArrowLeft, ArrowRight, AudioLines, LoaderCircle, Play } from "lucide-react";
+import { api, messageOf } from "./http";
+import { Brand } from "./Brand";
+
+type AuthReply = { user?: { id: string } | null; message?: string; url?:string; capabilities?:{google:boolean; recovery:boolean} };
+
+function destination(query: URLSearchParams) {
+  const next = query.get("next");
+  if (next && /^\/workspace(?:\/[a-z]+)?(?:\?[^#]*)?$/.test(next)) return next;
+  const draft = new URLSearchParams();
+  for (const field of ["brief", "language", "voice"]) {
+    const value = query.get(field);
+    if (value) draft.set(field, value);
+  }
+  if (draft.size) {
+    draft.set("new", "1");
+    return "/workspace/agents?" + draft;
+  }
+  return "/workspace";
+}
+
+export function AuthScreen({ mode }: { mode: "login" | "signup" }) {
+  const [formMode,setFormMode] = useState<"signup"|"login"|"forgot"|"reset">(mode);
+  const [capabilities,setCapabilities] = useState({google:false,recovery:false});
+  const signup = formMode === "signup";
+  const ordinary = formMode === "signup" || formMode === "login";
+  const [query, setQuery] = useState("");
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    let mounted = true;
+    const p = new URLSearchParams(window.location.search);
+    setQuery(window.location.search);
+    const reset = p.get("reset") === "1";
+    if (reset) setFormMode("reset");
+    if (p.get("authError")) setError("The sign-in or recovery link expired. Start again to get a new link.");
+    api<AuthReply>("/api/auth/me").then(result => {
+      if (!mounted) return;
+      if (result.capabilities) setCapabilities(result.capabilities);
+      if (result.user && !reset) {
+        if (p.get("oauth") === "complete") {
+          let stored = "";
+          try { stored = sessionStorage.getItem("taalpost.google.next") || ""; sessionStorage.removeItem("taalpost.google.next"); } catch { /* Storage is optional. */ }
+          window.location.replace(destination(new URLSearchParams({next:stored})));
+        } else window.location.replace(destination(p));
+      }
+    }).catch(e => { if (mounted) setError(messageOf(e)); }).finally(() => { if (mounted) setReady(true); });
+    return () => { mounted = false; };
+  }, []);
+
+  async function submit(kind: string, body: unknown) {
+    if (busy) return;
+    setBusy(kind); setError(""); setNotice("");
+    try {
+      const response = await api<AuthReply>("/api/auth/" + kind, body);
+      if (kind === "google" && response.url) window.location.assign(response.url);
+      else if (kind === "reset") {window.history.replaceState(null,"","/login");setQuery("");setFormMode("login");setNotice(response.message || "Password updated. Sign in with your new password.");setBusy("");}
+      else if (response.user) window.location.assign(destination(new URLSearchParams(query)));
+      else { setNotice(response.message || "Check your email to finish creating your account."); setBusy(""); }
+    } catch (failure) {
+      setError(messageOf(failure)); setBusy("");
+    }
+  }
+  function onForm(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void submit(formMode, Object.fromEntries(new FormData(event.currentTarget)));
+  }
+  function google() {
+    const next = destination(new URLSearchParams(query));
+    let continuation: {next:string; resume?:boolean} = {next};
+    try { sessionStorage.setItem("taalpost.google.next",next); continuation = {next:"/workspace",resume:true}; } catch { /* Use the signed server continuation if storage is unavailable. */ }
+    void submit("google",continuation);
+  }
+  return <main className="bd-auth bd-root">
+    <aside className="bd-auth-scene">
+      <Brand />
+      <div className="bd-auth-quote"><div className="bd-eyebrow"><span className="bd-dot" /> Voice workspace</div>
+        <p>Make every<br />conversation <em>count.</em></p>
+        <div className="bd-auth-wave" aria-hidden>{Array.from({length: 37}, (_, i) => <i key={i} style={{height: Math.round(12 + Math.abs(Math.sin(i * .31) * Math.cos(i * .87)) * 65) + "px"}} />)}</div>
+      </div>
+      <small>Taalpost · Voice operations</small>
+    </aside>
+    <section className="bd-auth-main"><Link className="bd-back" href="/"><ArrowLeft size={16} /> Back to home</Link>
+      <div className="bd-auth-form"><span className="bd-auth-icon"><AudioLines size={26}/></span>
+        <h1>{signup ? "Create your workspace" : formMode === "forgot" ? "Reset your password" : formMode === "reset" ? "Choose a new password" : "Welcome back"}</h1>
+        <p>{signup ? "Set up your agents and try your first conversation." : formMode === "forgot" ? "Enter your account email to request a recovery link." : formMode === "reset" ? "Set the password you will use to sign in." : "Sign in to your voice workspace."}</p>
+        <form key={formMode} onSubmit={onForm} className="bd-form">
+          {signup && <label>Your name<input name="name" autoComplete="name" placeholder="Asha Mehta" maxLength={80} required /></label>}
+          {formMode !== "reset" && <label>Email address<input name="email" type="email" autoComplete="email" placeholder="you@company.com" maxLength={254} required /></label>}
+          {formMode !== "forgot" && <label>{formMode === "reset" ? "New password" : "Password"}<input name="password" type="password" autoComplete={formMode !== "login" ? "new-password" : "current-password"} minLength={formMode !== "login" ? 8 : 1} maxLength={128} required placeholder={formMode !== "login" ? "At least 8 characters" : "Enter your password"} /></label>}
+          {formMode === "login" && capabilities.recovery && <div><button type="button" className="bd-textlink" onClick={()=>{setError("");setNotice("");setFormMode("forgot");}}>Forgot password?</button></div>}
+          {error && <div className="bd-alert" role="alert">{error}</div>}
+          {notice && <div className="bd-notice" role="status">{notice}</div>}
+          <button className="bd-btn bd-primary full" disabled={!ready || !!busy}>{busy === formMode ? <LoaderCircle className="bd-spin" size={16}/> : null}{signup ? "Create account" : formMode === "forgot" ? "Send recovery email" : formMode === "reset" ? "Save new password" : "Sign in"}<ArrowRight size={16}/></button>
+        </form>
+        {ordinary ? <><div className="bd-or"><span>or</span></div>
+        {capabilities.google && <button className="bd-btn bd-secondary full bd-google" onClick={google} disabled={!ready || !!busy}>Continue with Google</button>}
+        <button className="bd-btn bd-secondary full" onClick={() => void submit("demo", {})} disabled={!ready || !!busy}>{busy === "demo" ? <LoaderCircle className="bd-spin" size={15}/> : <Play size={15}/>} Try a demo workspace</button>
+        <p className="bd-auth-switch">{signup ? "Already have an account? " : "New to Taalpost? "}<Link href={(signup ? "/login" : "/signup") + query}>{signup ? "Sign in" : "Create an account"}</Link></p></> : <p className="bd-auth-switch"><button type="button" className="bd-textlink" onClick={()=>{setFormMode("login");setNotice("");setError("");setQuery("");window.history.replaceState(null,"","/login");}}>Return to sign in</button></p>}
+      </div>
+    </section>
+  </main>;
+}

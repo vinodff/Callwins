@@ -1,0 +1,10 @@
+:root { --font-sans: "DM Sans Variable", "Segoe UI", sans-serif; --font-display: "Instrument Serif", Georgia, serif; }
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; font-family: var(--font-sans); color: #242b25; background: #fff; }
+button, input, textarea, select { font: inherit; }
+button, select, summary { cursor: pointer; }
+a { color: inherit; }
+:focus-visible { outline: 3px solid #4478bd; outline-offset: 4px; }
+button:disabled { cursor: wait; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important; } }

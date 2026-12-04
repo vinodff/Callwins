@@ -1,0 +1,122 @@
+[
+  {
+    "id": "property",
+    "title": "Property enquiries",
+    "industry": "Real estate",
+    "detail": "Qualify a new enquiry and offer a visit.",
+    "lines": {
+      "English": "Would you like to visit the apartment this Saturday?",
+      "Hindi": "क्या आप इस शनिवार को घर देखने आ सकते हैं?",
+      "Telugu": "ఈ శనివారం ఇల్లు చూడటానికి వస్తారా?",
+      "Tamil": "இந்தச் சனிக்கிழமை வீட்டைப் பார்க்க வர முடியுமா?",
+      "Kannada": "ಈ ಶನಿವಾರ ಮನೆ ನೋಡಲು ಬರಬಹುದೇ?",
+      "Malayalam": "ഈ ശനിയാഴ്ച വീട് കാണാൻ വരാമോ?",
+      "Marathi": "या शनिवारी घर पाहायला येऊ शकाल का?"
+    }
+  },
+  {
+    "id": "appointments",
+    "title": "Appointment reminders",
+    "industry": "Healthcare",
+    "detail": "Confirm a booking before the clinic opens.",
+    "lines": {
+      "English": "Your appointment is tomorrow at ten. Does that time still work?",
+      "Hindi": "आपकी मुलाक़ात कल दस बजे है। क्या यह समय ठीक है?",
+      "Telugu": "మీ అపాయింట్మెంట్ రేపు పది గంటలకు ఉంది. ఆ సమయం సరిపోతుందా?",
+      "Tamil": "நாளை பத்து மணிக்கு உங்கள் சந்திப்பு உள்ளது. அந்த நேரம் சரியா?",
+      "Kannada": "ನಿಮ್ಮ ಭೇಟಿ ನಾಳೆ ಹತ್ತು ಗಂಟೆಗೆ ಇದೆ. ಆ ಸಮಯ ಸರಿಯೇ?",
+      "Malayalam": "നിങ്ങളുടെ സന്ദർശനം നാളെ പത്തു മണിക്കാണ്. ആ സമയം സൗകര്യമാണോ?",
+      "Marathi": "तुमची भेट उद्या दहा वाजता आहे. ही वेळ चालेल का?"
+    }
+  },
+  {
+    "id": "orders",
+    "title": "Order confirmations",
+    "industry": "E-commerce",
+    "detail": "Check delivery details before dispatch.",
+    "lines": {
+      "English": "Your order is ready. May I confirm the delivery address?",
+      "Hindi": "आपका ऑर्डर तैयार है। क्या मैं डिलीवरी का पता जान सकती हूँ?",
+      "Telugu": "మీ ఆర్డర్ సిద్ధంగా ఉంది. డెలివరీ చిరునామా చెబుతారా?",
+      "Tamil": "உங்கள் ஆர்டர் தயாராக உள்ளது. முகவரியை உறுதிப்படுத்தலாமா?",
+      "Kannada": "ನಿಮ್ಮ ಆರ್ಡರ್ ಸಿದ್ಧವಾಗಿದೆ. ವಿತರಣೆಯ ವಿಳಾಸ ಹೇಳುತ್ತೀರಾ?",
+      "Malayalam": "നിങ്ങളുടെ ഓർഡർ തയ്യാറാണ്. വിലാസം ഉറപ്പിക്കാമോ?",
+      "Marathi": "तुमची ऑर्डर तयार आहे. पोहोचवण्याचा पत्ता सांगाल का?"
+    }
+  },
+  {
+    "id": "renewals",
+    "title": "Renewal enquiries",
+    "industry": "Insurance",
+    "detail": "Find a time for a renewal callback.",
+    "lines": {
+      "English": "Your policy renews next month. When can our team call you?",
+      "Hindi": "आपकी पॉलिसी अगले महीने खत्म होगी। हमारी टीम आपको कब फ़ोन करे?",
+      "Telugu": "మీ పాలసీ వచ్చే నెల ముగుస్తుంది. మా బృందం ఎప్పుడు కాల్ చేయాలి?",
+      "Tamil": "உங்கள் பாலிசி அடுத்த மாதம் முடிகிறது. எப்போது அழைக்கலாம்?",
+      "Kannada": "ನಿಮ್ಮ ಪಾಲಿಸಿ ಮುಂದಿನ ತಿಂಗಳು ಮುಗಿಯುತ್ತದೆ. ನಾವು ಯಾವಾಗ ಕರೆ ಮಾಡಲಿ?",
+      "Malayalam": "നിങ്ങളുടെ പോളിസി അടുത്ത മാസം തീരും. എപ്പോൾ വിളിക്കണം?",
+      "Marathi": "तुमची पॉलिसी पुढील महिन्यात संपते. आमच्या टीमने कधी फोन करावा?"
+    }
+  },
+  {
+    "id": "classes",
+    "title": "Class enquiries",
+    "industry": "Education",
+    "detail": "Help a learner find a suitable trial class.",
+    "lines": {
+      "English": "Are you free for a trial class this Friday evening?",
+      "Hindi": "क्या आप इस शुक्रवार शाम को एक ट्रायल क्लास ले सकते हैं?",
+      "Telugu": "ఈ శుక్రవారం సాయంత్రం ట్రయల్ క్లాసుకు రాగలరా?",
+      "Tamil": "இந்த வெள்ளிக்கிழமை மாலை ஒரு மாதிரி வகுப்புக்கு வர முடியுமா?",
+      "Kannada": "ಈ ಶುಕ್ರವಾರ ಸಂಜೆ ಪ್ರಾಯೋಗಿಕ ತರಗತಿಗೆ ಬರಬಹುದೇ?",
+      "Malayalam": "ഈ വെള്ളിയാഴ്ച വൈകിട്ട് ഒരു പരീക്ഷണ ക്ലാസിന് വരാമോ?",
+      "Marathi": "या शुक्रवारी संध्याकाळी चाचणी वर्गासाठी येऊ शकाल का?"
+    }
+  },
+  {
+    "id": "drives",
+    "title": "Test drive bookings",
+    "industry": "Automotive",
+    "detail": "Turn a vehicle enquiry into a booking.",
+    "lines": {
+      "English": "What time would you prefer for your test drive?",
+      "Hindi": "आप किस समय गाड़ी चलाकर देखना चाहेंगे?",
+      "Telugu": "టెస్ట్ డ్రైవ్ కోసం మీకు ఏ సమయం అనుకూలం?",
+      "Tamil": "காரை ஓட்டிப் பார்க்க எந்த நேரம் வசதியாக இருக்கும்?",
+      "Kannada": "ಟೆಸ್ಟ್ ಡ್ರೈವಿಗೆ ನಿಮಗೆ ಯಾವ ಸಮಯ ಅನುಕೂಲ?",
+      "Malayalam": "ടെസ്റ്റ് ഡ്രൈവിന് ഏത് സമയമാണ് സൗകര്യം?",
+      "Marathi": "गाडी चालवून पाहण्यासाठी तुम्हाला कोणती वेळ सोयीची आहे?"
+    }
+  },
+  {
+    "id": "tables",
+    "title": "Table reservations",
+    "industry": "Hospitality",
+    "detail": "Take down a time and a party size.",
+    "lines": {
+      "English": "How many people will join you for dinner this evening?",
+      "Hindi": "आज शाम खाने के लिए कितने लोग आएँगे?",
+      "Telugu": "ఈ సాయంత్రం భోజనానికి ఎంతమంది వస్తారు?",
+      "Tamil": "இன்று இரவு உணவுக்கு எத்தனை பேர் வருவீர்கள்?",
+      "Kannada": "ಇಂದು ರಾತ್ರಿ ಊಟಕ್ಕೆ ಎಷ್ಟು ಜನ ಬರುತ್ತೀರಿ?",
+      "Malayalam": "ഇന്ന് രാത്രി ഭക്ഷണത്തിന് എത്ര പേർ വരും?",
+      "Marathi": "आज संध्याकाळी जेवण्यासाठी किती जण येणार आहेत?"
+    }
+  },
+  {
+    "id": "interviews",
+    "title": "Interview scheduling",
+    "industry": "Recruitment",
+    "detail": "Confirm when a candidate is available.",
+    "lines": {
+      "English": "Is Tuesday afternoon convenient for your interview?",
+      "Hindi": "क्या मंगलवार दोपहर का समय आपके इंटरव्यू के लिए ठीक है?",
+      "Telugu": "మంగళవారం మధ్యాహ్నం ఇంటర్వ్యూకి మీకు వీలవుతుందా?",
+      "Tamil": "செவ்வாய்க்கிழமை பிற்பகல் நேர்காணலுக்கு வசதியா?",
+      "Kannada": "ಮಂಗಳವಾರ ಮಧ್ಯಾಹ್ನ ಸಂದರ್ಶನಕ್ಕೆ ಅನುಕೂಲವೇ?",
+      "Malayalam": "ചൊവ്വാഴ്ച ഉച്ചയ്ക്ക് അഭിമുഖത്തിന് സൗകര്യമാണോ?",
+      "Marathi": "मंगळवारी दुपारी मुलाखतीसाठी तुम्हाला वेळ आहे का?"
+    }
+  }
+]

@@ -1,0 +1,15 @@
+.tx-metrics,.tx-columns { display:grid; gap:16px; margin-bottom:18px; }
+.tx-metrics { grid-template-columns:repeat(3,minmax(0,1fr)); }
+.tx-columns { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.tx-tile { padding:18px; display:grid; gap:5px; }
+.tx-tile svg { color:#7541b6; margin-bottom:4px; }
+.tx-tile span,.tx-entries small,.tx-numbers small { font-size:.83rem; color:#63566e; }
+.tx-tile strong { font-size:clamp(1.1rem,2.5vw,1.85rem); }
+.tx-entries > div,.tx-numbers > li { border-top:1px solid #e4dae8; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; padding:12px 0; }
+.tx-entries small,.tx-numbers small { display:block; }
+.tx-numbers { list-style:none; padding:0; }
+.tx-actions { display:flex; flex-wrap:wrap; gap:8px; }
+.tx-status > p { margin:0 0 12px; padding:12px; border-radius:8px; background:#efe8f8; }
+.tx-status [role=alert] { color:#8c2742; }
+@media(max-width:850px) { .tx-columns { grid-template-columns:1fr; } }
+@media(max-width:570px) { .tx-metrics { grid-template-columns:1fr; } }

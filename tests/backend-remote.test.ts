@@ -1,0 +1,53 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { emptyWorkspace, mutate } from "../lib/domain";
+import { remoteMode, remoteSign, remoteUpdate, remoteUser, remoteWorkspace } from "../lib/remote";
+
+const user = { id:"11111111-1111-1111-1111-111111111111",email:"test@example.invalid",name:"Test" };
+process.env.SUPABASE_URL = "https://placeholder.invalid";
+process.env.SUPABASE_ANON_KEY = "mock-public-key";
+
+test("Supabase adapter handles duplicate initialization and retries a concurrent write against the latest revision",async context=>{
+  const original=emptyWorkspace(user);
+  const concurrent=structuredClone(original);
+  mutate(concurrent,{type:"contact.add",name:"Concurrent contact",phone:"9000000040"});
+  let reads=0,patches=0;
+  context.mock.method(globalThis,"fetch",async(input:URL|string,options:RequestInit)=>{
+    const url=new URL(input),headers=new Headers(options.headers);
+    assert.equal(headers.get("Authorization"),"Bearer owner-token");assert.equal(headers.get("apikey"),"mock-public-key");
+    if (options.method==="GET") {
+      reads++;
+      if (reads===1) return Response.json([]);
+      const newest=reads>=4;
+      return Response.json([{data:newest ? concurrent:original,revision:newest ? 2:1}]);
+    }
+    if (options.method==="POST") return Response.json({error:"concurrent create"},{status:409});
+    assert.equal(options.method,"PATCH");patches++;
+    if (patches===1) return Response.json([]);
+    assert.equal(url.searchParams.get("revision"),"eq.2");
+    const row=JSON.parse(String(options.body));assert.equal(row.data.contacts.length,2);assert.equal(row.revision,3);
+    return Response.json([{revision:3}]);
+  });
+  assert.equal((await remoteWorkspace(user,"owner-token")).revision,1);
+  const updated=await remoteUpdate(user.id,"owner-token",state=>mutate(state,{type:"contact.add",name:"New contact",phone:"9000000041"}),user);
+  assert.equal(updated.contacts.length,2);assert.equal(patches,2);
+});
+
+test("Supabase authentication refreshes an expired token and supports confirmation-required registration",async context=>{
+  context.mock.method(globalThis,"fetch",async(input:URL|string,options:RequestInit)=>{
+    const url=new URL(input);
+    if (url.pathname.endsWith("/user")) return Response.json({},{status:401});
+    if (url.pathname.endsWith("/signup")) return Response.json({id:user.id,email:user.email});
+    assert.equal(url.searchParams.get("grant_type"),"refresh_token");assert.equal(JSON.parse(String(options.body)).refresh_token,"old-refresh");
+    return Response.json({user:{...user,user_metadata:{name:user.name}},access_token:"new-access",refresh_token:"new-refresh"});
+  });
+  assert.deepEqual(await remoteUser("old-access","old-refresh"),{user,access:"new-access",refresh:"new-refresh"});
+  const signup=await remoteSign("signup",user.email,"password",user.name);
+  assert.equal(signup.user,null);assert.match(signup.message || "",/confirm/);
+});
+
+test("incomplete Supabase configuration surfaces a connection error",()=>{
+  const key=process.env.SUPABASE_ANON_KEY;delete process.env.SUPABASE_ANON_KEY;
+  assert.throws(remoteMode,/incomplete/);
+  process.env.SUPABASE_ANON_KEY=key;
+});

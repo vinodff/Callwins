@@ -1,0 +1,232 @@
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { languages, outcomes, type Agent, type Campaign, type Contact, type Direction, type Outcome, type Profile, type Workspace } from "./types";
+import { simulatedProvider } from "./simulation";
+
+export class ApiError extends Error {
+  constructor(message: string, public status = 400) { super(message); }
+}
+export function record(value: unknown): Record<string, unknown> {
+  if (!value || Array.isArray(value) || typeof value !== "object") throw new ApiError("Expected a JSON object.");
+  return value as Record<string, unknown>;
+}
+export function field(value: unknown, label: string, max: number, min = 1): string {
+  if (typeof value !== "string" || value.trim().length < min || value.trim().length > max) throw new ApiError(`${label} must contain ${min}–${max} characters.`);
+  return value.trim();
+}
+export function phoneNumber(value: unknown): string {
+  let phone = field(value, "Phone number", 35).replace(/[\s().-]/g, "");
+  if (/^\d{10}$/.test(phone)) phone = "+91" + phone;
+  if (!/^\+[1-9]\d{7,14}$/.test(phone)) throw new ApiError("Enter a 10-digit Indian number or an international number with a country code.");
+  return phone;
+}
+function integer(value: unknown, label: string, min: number, max: number): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max) throw new ApiError(`${label} must be a whole number between ${min} and ${max}.`);
+  return value;
+}
+function choice<T extends string>(value: unknown, choices: readonly T[], label: string): T {
+  if (!choices.includes(value as T)) throw new ApiError(`Select a valid ${label}.`);
+  return value as T;
+}
+function findItem<T extends {id: string}>(items: T[], id: unknown, label: string): T {
+  const item = items.find(row => row.id === id);
+  if (!item) throw new ApiError(`${label} was not found.`, 404);
+  return item;
+}
+export const newSecret = () => randomBytes(32).toString("hex");
+export function emptyWorkspace(profile: Profile): Workspace {
+  return { profile, agents: [], calls: [], campaigns: [], contacts: [], leadSecret: newSecret() };
+}
+export function seedDemo(state: Workspace) {
+  mutate(state, { type: "agent.save", name: "Meera", language: "Hindi", voice: "Warm", brief: "Follow up on property enquiries and arrange a viewing." });
+}
+function contactFor(state: Workspace, name: unknown, phone: unknown): Contact {
+  const normalized = phoneNumber(phone);
+  const cleanName = field(name, "Contact name", 100);
+  let contact = state.contacts.find(row => row.phone === normalized);
+  if (!contact) {
+    if (state.contacts.length >= 5000) throw new ApiError("The workspace contact limit is 5,000.", 409);
+    contact = { id: randomUUID(), name: cleanName, phone: normalized, createdAt: new Date().toISOString(), dnd: false };
+    state.contacts.unshift(contact);
+  }
+  return contact;
+}
+function customFields(input:unknown):Record<string,string> {
+  if (input === undefined) return {};
+  const entries = Object.entries(record(input));
+  if (entries.length > 30) throw new ApiError("Use at most 30 custom columns.");
+  const validated = entries.map(([key,value])=>{
+    if (!/^[a-zA-Z][a-zA-Z0-9_]{0,39}$/.test(key) || ["constructor","prototype","name","phone","lead_name"].includes(key)) throw new ApiError("Custom column names must use letters, digits, or underscores and be distinct from name and phone.");
+    return [key,field(value,"Column value",300,0)];
+  });
+  return Object.fromEntries(validated);
+}
+function placeCall(state: Workspace, agent: Agent, contact: Contact, direction: Direction, source: "test" | "lead" | "campaign", scenario?: Outcome, campaignId?: string, variables?:Record<string,string>) {
+  if (direction === "outbound" && contact.dnd) throw new ApiError("This contact is on your do-not-call list.", 409);
+  if (state.calls.length >= 10000) throw new ApiError("This workspace has reached its 10,000-call limit.", 409);
+  const history = state.calls.filter(call => call.contactId === contact.id && call.agentId === agent.id);
+  const context:Record<string,string> = {...(variables ?? contact.variables),name:contact.name,phone:contact.phone,lead_name:contact.name};
+  const brief = agent.brief.replace(/\{([a-zA-Z][a-zA-Z0-9_]{0,39})\}/g,(token,key:string)=>Object.hasOwn(context,key) ? context[key] : token).slice(0,8000);
+  state.calls.unshift(simulatedProvider.simulate({ agent:{...agent,brief}, contact, direction, source, scenario, attempt:history.length, previous:history[0], signingSecret:state.leadSecret, campaignId }));
+}
+export function intake(state: Workspace, agentId: string, data: Record<string,unknown>, key?: string) {
+  const agent = findItem(state.agents, agentId, "Agent");
+  const variables=customFields(data.variables);
+  const fingerprint = key ? createHash("sha256").update(JSON.stringify([phoneNumber(data.phone),field(data.name,"Contact name",100),Object.entries(variables).sort()])).digest("hex") : undefined;
+  if (key) {
+    const existing = state.calls.find(call => call.agentId === agentId && call.intakeKey === key);
+    if (existing) {
+      if (existing.intakeFingerprint !== fingerprint) throw new ApiError("This idempotency key was used with different contact data.",409);
+      return existing;
+    }
+  }
+  const contact=contactFor(state, data.name, data.phone);
+  if (data.variables !== undefined) contact.variables=variables;
+  placeCall(state, agent, contact, "outbound", "lead");
+  state.calls[0].intakeKey = key;
+  state.calls[0].intakeFingerprint = fingerprint;
+  if (variables.source) state.calls[0].leadSource=variables.source;
+  return state.calls[0];
+}
+function settings(campaign: Campaign, data: Record<string, unknown>) {
+  if (data.channels !== undefined) campaign.channels = integer(data.channels, "Channels", 1, 25);
+  if (data.startHour !== undefined) campaign.startHour = integer(data.startHour, "Opening hour", 0, 23);
+  if (data.endHour !== undefined) campaign.endHour = integer(data.endHour, "Closing hour", 1, 24);
+  if (campaign.startHour >= campaign.endHour) throw new ApiError("Closing hour must be later than opening hour.");
+  if (data.retryDelays !== undefined) {
+    if (!Array.isArray(data.retryDelays) || data.retryDelays.length>3 || data.retryDelays.some(value=>![30,120,1440].includes(value))) throw new ApiError("Choose retry delays of 30 minutes, 2 hours, or 1 day.");
+    campaign.retryDelays=[...new Set<number>(data.retryDelays)].sort((a,b)=>a-b);
+    if (campaign.retrySchedule?.length && !campaign.retryDelays.length) {
+      campaign.completed+=campaign.retrySchedule.length;
+      campaign.retrySchedule=[];
+      if (!campaign.pending.length) campaign.status="completed";
+    }
+  }
+  if (data.days !== undefined) {
+    if (!Array.isArray(data.days) || data.days.length < 1 || data.days.length > 7) throw new ApiError("Select at least one calling day.");
+    campaign.days = [...new Set(data.days.map(day=>integer(day,"Weekday",0,6)))].sort();
+  }
+  if (data.holidays !== undefined) {
+    if (!Array.isArray(data.holidays) || data.holidays.length > 366) throw new ApiError("Supply at most 366 holiday dates.");
+    campaign.holidays = [...new Set(data.holidays.map(value=>{
+      if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value) || !Number.isFinite(Date.parse(value)) || new Date(value).toISOString().slice(0,10) !== value) throw new ApiError("Enter holiday dates as YYYY-MM-DD.");
+      return value;
+    }))].sort();
+  }
+}
+function createCampaign(state: Workspace, data: Record<string, unknown>) {
+  const agent = findItem(state.agents, data.agentId, "Agent");
+  if (!Array.isArray(data.contacts) || data.contacts.length === 0 || data.contacts.length > 2000) throw new ApiError("Import between 1 and 2,000 contacts per campaign.");
+  const skipRecentDays = integer(data.skipRecentDays ?? 0, "Skip recent days", 0, 365);
+  const recent = new Set(state.calls.filter(row => skipRecentDays && Date.parse(row.createdAt) > Date.now() - skipRecentDays * 86400000).map(row => row.contactId));
+  const contactIds = new Set<string>();
+  const variablesById:Record<string,Record<string,string>>={};
+  for (const raw of data.contacts) {
+    const entry = record(raw);
+    const contact = contactFor(state, entry.name, entry.phone);
+    const variables=customFields(entry.variables);
+    if (!contact.dnd && !recent.has(contact.id) && !contactIds.has(contact.id)) {
+      contactIds.add(contact.id);
+      if (entry.variables !== undefined) contact.variables=variables;
+      variablesById[contact.id]={...contact.variables};
+    }
+  }
+  if (!contactIds.size) throw new ApiError("No eligible contacts remain after applying your calling preferences.");
+  const campaign: Campaign = {
+    id: randomUUID(), name: field(data.name, "Campaign name", 100), agentId: agent.id, agentName: agent.name,
+    status: "draft", channels: 1, createdAt: new Date().toISOString(), completed: 0,
+    contactIds: [...contactIds], pending: [...contactIds], startHour: 0, endHour: 24, skipRecentDays,variables:variablesById,
+  };
+  settings(campaign, data);
+  state.campaigns.unshift(campaign);
+}
+function updateCampaign(state: Workspace, type: string, data: Record<string, unknown>) {
+  const campaign = findItem(state.campaigns, data.id, "Campaign");
+  if (type === "campaign.edit") {
+    if (data.name !== undefined) campaign.name = field(data.name, "Campaign name", 100);
+    return settings(campaign, data);
+  }
+  if (type === "campaign.pause") {
+    if (campaign.status === "running") campaign.status = "paused";
+    return;
+  }
+  if (type === "campaign.retry") {
+    if (campaign.status !== "completed") throw new ApiError("Finish the campaign before retrying unanswered calls.", 409);
+    const latest = new Map<string,string>();
+    for (const call of state.calls) if (call.campaignId === campaign.id && !latest.has(call.contactId)) latest.set(call.contactId, call.outcome);
+    campaign.pending = campaign.contactIds.filter(id => latest.get(id) === "no-answer" && !findItem(state.contacts, id, "Contact").dnd);
+    if (!campaign.pending.length) throw new ApiError("There are no unanswered contacts to retry.");
+    campaign.completed = campaign.contactIds.length - campaign.pending.length;
+    campaign.status = "running";
+    return;
+  }
+  if (type === "campaign.start") {
+    if (!campaign.pending.length && !campaign.retrySchedule?.length) throw new ApiError("This campaign is complete.", 409);
+    if (state.calls.length>=10000) throw new ApiError("The workspace has reached its 10,000-call limit.",409);
+    campaign.status = "running";
+    delete campaign.pauseReason;
+    return;
+  }
+  if (type !== "campaign.step") throw new ApiError("Unknown workspace action.");
+  if (campaign.status !== "running") return;
+  const available=Math.min(campaign.channels,10000-state.calls.length);
+  if (available<=0) {
+    campaign.status="paused";
+    campaign.pauseReason="Your workspace has reached its 10,000-call limit. The remaining contacts are still queued.";
+    return;
+  }
+  const india = new Date(Date.now() + 19800000);
+  const hour = india.getUTCHours();
+  if (hour < campaign.startHour || hour >= campaign.endHour || (campaign.days && !campaign.days.includes(india.getUTCDay())) || campaign.holidays?.includes(india.toISOString().slice(0,10))) return;
+  const agent = findItem(state.agents, campaign.agentId, "Agent");
+  const now=Date.now();
+  const queue=campaign.retrySchedule ?? [];
+  const due=queue.filter(job=>Date.parse(job.dueAt)<=now).slice(0,available);
+  const taken=new Set(due.map(job=>job.contactId));
+  const remaining=queue.filter(job=>!taken.has(job.contactId));
+  const fresh=campaign.pending.splice(0,available-due.length).map(contactId=>({contactId,attempt:0}));
+  for (const job of [...due,...fresh]) {
+    const contact = findItem(state.contacts, job.contactId, "Contact");
+    if (!contact.dnd) {
+      placeCall(state, agent, contact, "outbound", "campaign", undefined, campaign.id, campaign.variables?.[contact.id]);
+      const delay=campaign.retryDelays?.[job.attempt];
+      if (state.calls[0].outcome==="no-answer" && delay) {
+        remaining.push({contactId:contact.id,attempt:job.attempt+1,dueAt:new Date(now+delay*60000).toISOString()});
+        continue;
+      }
+    }
+    campaign.completed++;
+  }
+  if (queue.length || remaining.length) campaign.retrySchedule=remaining;
+  if (!campaign.pending.length && !remaining.length) campaign.status = "completed";
+}
+/** Mutates a private copy. The repository commits it atomically only after this returns. */
+export function mutate(state: Workspace, raw: unknown) {
+  const data = record(raw);
+  const type = field(data.type, "Action", 50);
+  if (type === "agent.save") {
+    const existing = data.id !== undefined ? findItem(state.agents, data.id, "Agent") : undefined;
+    const fields = { name: field(data.name, "Agent name", 80), language: choice(data.language, languages, "language"), voice: field(data.voice, "Voice", 80), brief: field(data.brief, "Call brief", 4000) };
+    if (existing) Object.assign(existing, fields);
+    else state.agents.unshift({ id: randomUUID(), createdAt: new Date().toISOString(), ...fields });
+  } else if (type === "agent.delete") {
+    const agent = findItem(state.agents, data.id, "Agent");
+    if (state.campaigns.some(c => c.agentId === agent.id)) throw new ApiError("This agent is used by a saved campaign.", 409);
+    state.agents = state.agents.filter(a => a.id !== agent.id);
+  } else if (type === "contact.add") {
+    const normalized = phoneNumber(data.phone);
+    if (state.contacts.some(c => c.phone === normalized)) throw new ApiError("This number is already in your contacts.", 409);
+    contactFor(state, data.name, normalized);
+  } else if (type === "contact.dnd") {
+    if (typeof data.dnd !== "boolean") throw new ApiError("Choose a valid do-not-call preference.");
+    findItem(state.contacts, data.id, "Contact").dnd = data.dnd;
+  } else if (type === "campaign.create") createCampaign(state, data);
+  else if (type.startsWith("campaign.")) updateCampaign(state, type, data);
+  else if (type === "call.test") {
+    const agent = findItem(state.agents, data.agentId, "Agent");
+    const direction = choice(data.direction, ["inbound", "outbound"] as const, "direction");
+    const scenario = data.scenario === undefined ? undefined : choice(data.scenario, outcomes, "outcome");
+    placeCall(state, agent, contactFor(state, data.name, data.phone), direction, "test", scenario);
+  } else if (type === "integration.rotate") state.leadSecret = newSecret();
+  else if (type === "profile.save") state.profile.name = field(data.name, "Display name", 100);
+  else throw new ApiError("Unknown workspace action.");
+}
