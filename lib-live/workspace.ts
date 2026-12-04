@@ -2,8 +2,9 @@ import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto
 import { ApiError, field, phoneNumber, record } from "../lib/domain";
 import { queueCarrierCall } from "../lib/telephony-gateway";
 import { carrierStatuses, type CarrierStatus, type LiveCall, type LiveCallView, type Profile, type Workspace } from "../lib/types";
+import { ensureContactAllowsCalls, readRecipients, type WorkspaceChange } from "./recipients";
+import { readCallReview } from "./review";
 
-type Change = (transform:(workspace: Workspace) => void | false) => Promise<Workspace>;
 export type LiveOperator = Profile & {trustedIdentity:boolean};
 const csvValues = (value?:string) => (value || "").split(",").map(s => s.trim()).filter(Boolean);
 const terminal = (status:LiveCall["status"]) => ["completed","failed","busy","no-answer"].includes(status);
@@ -18,30 +19,31 @@ function gatewayUrl() {
   if ((process.env.TAALPOST_TELEPHONY_TOKEN || "").length<32) throw new ApiError("Configure a telephony gateway token of at least 32 characters.",503);
   return url;
 }
-export function liveCapabilities(user:LiveOperator) {
+export function canManageLiveRecipients(user:LiveOperator) {
   const email=user.email.trim().toLowerCase();
-  if (!user.trustedIdentity || !email || email.endsWith("@demo.invalid") || !csvValues(process.env.TAALPOST_LIVE_OPERATOR_EMAILS).some(e=>e.toLowerCase()===email)) return {enabled:false,numbers:[] as string[]};
-  if (process.env.TAALPOST_ENABLE_LIVE_CALLS !== "true") return {enabled:false,numbers:[] as string[]};
+  if (!user.trustedIdentity || !email || email.endsWith("@demo.invalid") || !csvValues(process.env.TAALPOST_LIVE_OPERATOR_EMAILS).some(e=>e.toLowerCase()===email)) return false;
+  if (process.env.TAALPOST_ENABLE_LIVE_CALLS !== "true") return false;
   try {
     gatewayUrl();
-    const numbers=[...new Set(csvValues(process.env.TAALPOST_LIVE_TEST_NUMBERS).map(phoneNumber))];
-    if (numbers.some(number=>!/^\+91\d{10}$/.test(number))) return {enabled:false,numbers:[] as string[]};
-    return {enabled:numbers.length>0,numbers};
-  } catch { return {enabled:false,numbers:[] as string[]}; }
+    return true;
+  } catch { return false; }
+}
+export function liveCapabilities(user:LiveOperator, workspace?:Workspace) {
+  const canManageRecipients = canManageLiveRecipients(user);
+  const numbers = canManageRecipients ? readRecipients(user.id,workspace) : [];
+  return {enabled:numbers.length>0,canManageRecipients,numbers};
 }
 function requireOperator(user:LiveOperator) {
-  const access=liveCapabilities(user);
-  if (!access.enabled) throw new ApiError("Live calling is unavailable for this account.",403);
-  return access;
+  if (!canManageLiveRecipients(user)) throw new ApiError("Live calling is unavailable for this account.",403);
 }
 function findCall(state:Workspace,id:string) {
-  const call=state.liveCalls?.find(c=>c.id===id);
+  const call=state.liveCalls?.find(c=>c.id.toLowerCase()===id);
   if (!call) throw new ApiError("Live call not found.",404);
   return call;
 }
 function readId(value:unknown) {
   if (typeof value!=="string" || !requestIdPattern.test(value)) throw new ApiError("Supply a valid call request ID.");
-  return value;
+  return value.toLowerCase();
 }
 function gatewayKey(owner:string, id:string) {
   const digest=createHash("sha256").update(JSON.stringify([owner,id])).digest();
@@ -51,21 +53,38 @@ function gatewayKey(owner:string, id:string) {
   return [hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join("-");
 }
 export function presentLiveCall(c:LiveCall):LiveCallView {
-  const {id,agentId,agentName,language,name,phone,createdAt,status,duration,transcript,summary}=c;
-  return {id,agentId,agentName,language,name,phone,createdAt,status,duration,transcript,summary,hasReceipt:!!c.gatewayId,retryAt:c.dispatchLeaseUntil};
+  const {id,agentId,agentName,language,name,phone,callerId,createdAt,status,duration,transcript,summary}=c;
+  return {id,agentId,agentName,language,name,phone,callerId,createdAt,status,duration,transcript,summary,
+    review:readCallReview(c.review) ?? undefined,hasReceipt:!!c.gatewayId,retryAt:c.dispatchLeaseUntil};
 }
-function receiptProof(owner:string,id:string,gatewayId:string) {
-  // The caller can edit its own workspace via the Supabase public API. A receipt from one
-  // tenant must never authorize a lookup against the global carrier credential for another.
+function receiptProof(owner:string,id:string,gatewayId:string,legacy=false) {
+  // Workspace owners can edit their Supabase JSON directly. Bind receipts to authenticated
+  // tenant and call IDs while allowing the same gateway database to be moved to another host.
   const key=process.env.TAALPOST_LIVE_RECORD_KEY || process.env.TAALPOST_TELEPHONY_TOKEN!;
-  return createHmac("sha256",key).update(JSON.stringify([gatewayUrl().href,owner,id,gatewayId])).digest("hex");
+  const scope=legacy ? gatewayUrl().href : "live-call-receipt-v2";
+  const digest=createHmac("sha256",key).update(JSON.stringify([scope,owner,id,gatewayId])).digest("hex");
+  return legacy ? digest : "v2:"+digest;
 }
-function validateDestination(state:Workspace,phone:string,allowed:string[]) {
-  if (!allowed.includes(phone)) throw new ApiError("Choose a test number approved by the operator.",403);
-  if (state.contacts.some(c=>c.phone===phone && c.dnd)) throw new ApiError("This contact is on your do-not-call list.",409);
+function verifiedReceipt(owner:string,call:LiveCall) {
+  const {gatewayId,gatewayProof}=call;
+  if (!gatewayId || !jobIdPattern.test(gatewayId) || !gatewayProof || !/^(?:v2:)?[0-9a-f]{64}$/.test(gatewayProof)) {
+    throw new ApiError("This carrier receipt could not be verified.",409);
+  }
+  const nextProof=receiptProof(owner,call.id,gatewayId);
+  const proof=gatewayProof.startsWith("v2:") ? nextProof : receiptProof(owner,call.id,gatewayId,true);
+  if (!timingSafeEqual(Buffer.from(gatewayProof),Buffer.from(proof))) {
+    throw new ApiError("This carrier receipt could not be verified.",409);
+  }
+  const url=gatewayUrl();
+  url.pathname=url.pathname.replace(/\/$/,"")+"/"+encodeURIComponent(gatewayId);
+  return {gatewayId,proof,nextProof,url};
 }
-export async function submitLiveCall(user:LiveOperator, input:Record<string,unknown>, update:Change, send:typeof fetch=fetch) {
-  const access=requireOperator(user);
+function validateDestination(state:Workspace,owner:string,phone:string) {
+  if (!readRecipients(owner,state).includes(phone)) throw new ApiError("Choose an approved test number or add one before calling.",403);
+  ensureContactAllowsCalls(state,phone);
+}
+export async function submitLiveCall(user:LiveOperator, input:Record<string,unknown>, update:WorkspaceChange, send:typeof fetch=fetch) {
+  requireOperator(user);
   if (input.confirmed!==true) throw new ApiError("Confirm that you want to place a real phone call.");
   const id=readId(input.id);
   const retry=input.action==="retry";
@@ -73,13 +92,14 @@ export async function submitLiveCall(user:LiveOperator, input:Record<string,unkn
   const phone=retry ? undefined : phoneNumber(input.phone);
   const name=retry ? undefined : field(input.name,"Contact name",100);
   const agentId=retry ? undefined : field(input.agentId,"Voice agent",100);
+  const callerId=retry || input.callerId===undefined ? undefined : phoneNumber(input.callerId);
   const reserved=await update(state=>{
     const jobs=state.liveCalls ??= [];
-    const existing=jobs.find(c=>c.id===id);
+    const existing=jobs.find(c=>c.id.toLowerCase()===id);
     if (existing) {
-      if (!retry && (existing.phone!==phone || existing.agentId!==agentId || existing.name!==name)) throw new ApiError("This request ID belongs to a different call.",409);
-      if (existing.gatewayId) return false;
-      validateDestination(state,existing.phone,access.numbers);
+      if (!retry && (existing.phone!==phone || existing.agentId!==agentId || existing.name!==name || existing.callerId!==callerId)) throw new ApiError("This request ID belongs to a different call.",409);
+      if (existing.gatewayId || terminal(existing.status)) return false;
+      validateDestination(state,user.id,existing.phone);
       if (!retry || existing.dispatchLeaseUntil>Date.now()) return false;
       if (!state.agents.some(a=>a.id===existing.agentId)) throw new ApiError("Restore the agent before retrying this call.",409);
       existing.status="submitting";
@@ -88,29 +108,32 @@ export async function submitLiveCall(user:LiveOperator, input:Record<string,unkn
       return;
     }
     if (retry) throw new ApiError("Live call not found.",404);
-    validateDestination(state,phone!,access.numbers);
+    validateDestination(state,user.id,phone!);
     const agent=state.agents.find(a=>a.id===agentId);
     if (!agent) throw new ApiError("Voice agent not found.",404);
     if (jobs.some(c=>c.phone===phone && !terminal(c.status))) throw new ApiError("A live request already exists for this number. Open it in Conversations.",409);
-    jobs.unshift({id,agentId:agent.id,agentName:agent.name,language:agent.language,brief:agent.brief,name:name!,phone:phone!,
+    jobs.unshift({id,agentId:agent.id,agentName:agent.name,language:agent.language,brief:agent.brief,name:name!,phone:phone!,callerId,
       createdAt:new Date().toISOString(),status:"submitting",duration:0,transcript:[],dispatchLeaseUntil:Date.now()+20000,dispatchAttempt:attempt});
   });
   const call=findCall(reserved,id);
   if (call.dispatchAttempt!==attempt || call.gatewayId) return call;
   let receiptId:string;
   try {
-    const result=await queueCarrierCall({requestId:gatewayKey(user.id,id),agentId:call.agentId,language:call.language,brief:call.brief,contactName:call.name,phone:call.phone},send);
+    const result=await queueCarrierCall({requestId:gatewayKey(user.id,call.id),agentId:call.agentId,language:call.language,brief:call.brief,contactName:call.name,phone:call.phone,callerId:call.callerId},send);
     if (!jobIdPattern.test(result.id)) throw new ApiError("The carrier returned an invalid job ID.",502);
     receiptId=result.id;
-  } catch {
+  } catch (error) {
+    const declined = error instanceof ApiError && (error.status===422 || error.status===429);
     const state=await update(current=>{
       const row=findCall(current,id);
       if (row.gatewayId || row.dispatchAttempt!==attempt) return false;
-      row.status="unconfirmed"; row.dispatchLeaseUntil=0;
+      row.status=declined ? "failed" : "unconfirmed";
+      if (declined) row.summary=error.message;
+      row.dispatchLeaseUntil=0;
     });
     return findCall(state,id);
   }
-  const proof=receiptProof(user.id,id,receiptId);
+  const proof=receiptProof(user.id,call.id,receiptId);
   const state=await update(current=>{
     const row=findCall(current,id);
     if (row.gatewayId) return false;
@@ -129,27 +152,69 @@ function parseReport(input:unknown,expected:string) {
   });
   return {status:r.status as CarrierStatus, duration:Math.round(r.duration), transcript, summary:typeof r.summary==="string" ? r.summary.slice(0,12000) : undefined};
 }
-export async function refreshLiveCall(user:LiveOperator, input:Record<string,unknown>, read:()=>Promise<Workspace>, update:Change, send:typeof fetch=fetch) {
+export async function refreshLiveCall(user:LiveOperator, input:Record<string,unknown>, read:()=>Promise<Workspace>, update:WorkspaceChange, send:typeof fetch=fetch) {
   requireOperator(user);
   const id=readId(input.id);
   const saved=findCall(await read(),id);
   if (!saved.gatewayId) return saved;
-  const proof=receiptProof(user.id,id,saved.gatewayId);
-  if (!jobIdPattern.test(saved.gatewayId) || !saved.gatewayProof || !/^[0-9a-f]{64}$/.test(saved.gatewayProof) || !timingSafeEqual(Buffer.from(saved.gatewayProof,"hex"),Buffer.from(proof,"hex"))) throw new ApiError("This carrier receipt could not be verified.",409);
-  const url=gatewayUrl();url.pathname=url.pathname.replace(/\/$/,"")+"/"+encodeURIComponent(saved.gatewayId);
+  const {url,gatewayId,proof,nextProof}=verifiedReceipt(user.id,saved);
   let response:Response;
   try { response=await send(url,{method:"GET",headers:{Authorization:"Bearer "+process.env.TAALPOST_TELEPHONY_TOKEN},cache:"no-store",redirect:"error",signal:AbortSignal.timeout(10000)}); }
   catch {throw new ApiError("Carrier status is temporarily unavailable.",503);}
   if (!response.ok) throw new ApiError("Carrier status is temporarily unavailable.",502);
-  const report=parseReport(await response.json(),saved.gatewayId);
+  let report:ReturnType<typeof parseReport>;
+  try { report=parseReport(await response.json(),gatewayId); }
+  catch { throw new ApiError("The carrier returned an invalid status report.",502); }
   const state=await update(current=>{
     const row=findCall(current,id);
-    if (row.gatewayId!==saved.gatewayId || row.gatewayProof!==proof) throw new ApiError("The carrier receipt has changed.",409);
-    if (row.status!==report.status && (terminal(row.status) || carrierStatuses.indexOf(row.status as CarrierStatus)>carrierStatuses.indexOf(report.status))) return false;
+    if (row.gatewayId!==gatewayId || (row.gatewayProof!==proof && row.gatewayProof!==nextProof)) throw new ApiError("The carrier receipt has changed.",409);
+    const proofChanged=row.gatewayProof!==nextProof;
+    row.gatewayProof=nextProof;
+    if (row.status!==report.status && (terminal(row.status) || carrierStatuses.indexOf(row.status as CarrierStatus)>carrierStatuses.indexOf(report.status))) {
+      return proofChanged ? undefined : false;
+    }
     row.status=report.status;
     row.duration=Math.max(row.duration,report.duration);
     if (report.transcript.length>=row.transcript.length) row.transcript=report.transcript;
     if (report.summary!==undefined) row.summary=report.summary;
+  });
+  return findCall(state,id);
+}
+
+export async function reviewLiveCall(user:LiveOperator, input:Record<string,unknown>, read:()=>Promise<Workspace>, update:WorkspaceChange, send:typeof fetch=fetch) {
+  requireOperator(user);
+  const id=readId(input.id);
+  const saved=findCall(await read(),id);
+  if (saved.status!=="completed" || !Array.isArray(saved.transcript) ||
+      !saved.transcript.some(turn=>turn?.speaker==="Contact" && typeof turn.text==="string" && turn.text.trim())) {
+    throw new ApiError("A completed call with a caller transcript is needed before AI review.",409);
+  }
+  const {url,gatewayId,proof,nextProof}=verifiedReceipt(user.id,saved);
+  let review=readCallReview(saved.review);
+  if (review && proof===nextProof) return saved;
+  if (!review) {
+    url.pathname+="/review";
+    let response:Response;
+    try {
+      response=await send(url,{method:"POST",headers:{Authorization:"Bearer "+process.env.TAALPOST_TELEPHONY_TOKEN},cache:"no-store",redirect:"error",signal:AbortSignal.timeout(25000)});
+    } catch {
+      throw new ApiError("AI call review is temporarily unavailable. Try again in a moment.",503);
+    }
+    if (!response.ok) throw new ApiError("AI call review is temporarily unavailable. Try again in a moment.",503);
+    const result=await response.json().catch(()=>null) as {review?:unknown} | null;
+    review=readCallReview(result?.review);
+    if (!review) throw new ApiError("The gateway returned an invalid call review.",502);
+  }
+  const verifiedReview=review;
+  const state=await update(current=>{
+    const row=findCall(current,id);
+    if (row.gatewayId!==gatewayId || (row.gatewayProof!==proof && row.gatewayProof!==nextProof) || row.status!=="completed") {
+      throw new ApiError("The call record changed. Refresh it and try again.",409);
+    }
+    const existing=readCallReview(row.review);
+    if (existing && row.gatewayProof===nextProof) return false;
+    row.gatewayProof=nextProof;
+    row.review=existing ?? verifiedReview;
   });
   return findCall(state,id);
 }

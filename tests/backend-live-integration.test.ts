@@ -8,9 +8,9 @@ import { emptyWorkspace, mutate } from "../lib/domain";
 import type { Workspace } from "../lib/types";
 import { createGateway } from "../lib-live/gateway";
 import type { RecognitionCallbacks, SpeechProvider } from "../lib-live/speech";
-import { refreshLiveCall, submitLiveCall } from "../lib-live/workspace";
+import { refreshLiveCall, reviewLiveCall, submitLiveCall } from "../lib-live/workspace";
 
-test("a workspace call reaches the real gateway, exchanges audio and reads its carrier transcript", {timeout:20000}, async t=>{
+test("a workspace call reaches the real gateway, exchanges audio and saves reviewed notes", {timeout:20000}, async t=>{
   const destination="+919000000137", origin="https://gateway.example.invalid";
   const token="offline-fixture-credential-32-characters";
   const user={id:randomUUID(),email:"operator@example.invalid",name:"Operator",trustedIdentity:true};
@@ -31,6 +31,8 @@ test("a workspace call reaches the real gateway, exchanges audio and reads its c
     return structuredClone(state);
   };
   let stt:RecognitionCallbacks|undefined;
+  let reviewCount=0;
+  const notes={summary:"The caller agreed to hear more.",nextStep:"Confirm a viewing time.",outcome:"interested"} as const;
   const speech:SpeechProvider={
     openRecognition(_language,callbacks) {
       stt=callbacks;
@@ -39,6 +41,11 @@ test("a workspace call reaches the real gateway, exchanges audio and reads its c
     async reply(input) {
       assert.equal(input.history.at(-1)?.content,"Yes, go ahead.");
       return "Would tomorrow work?";
+    },
+    async review(transcript) {
+      reviewCount++;
+      assert.equal(transcript.find(turn=>turn.speaker==="Contact")?.text,"Yes, go ahead.");
+      return notes;
     },
     async *synthesize() {yield Buffer.alloc(160,0xff);},
   };
@@ -59,7 +66,7 @@ test("a workspace call reaches the real gateway, exchanges audio and reads its c
   const appToGateway:typeof fetch=async(url,init)=>{
     const addr=new URL(String(url));
     assert.equal(addr.origin,origin);
-    assert.match(addr.pathname,/^\/jobs(?:\/[a-f0-9-]{36})?$/);
+    assert.match(addr.pathname,/^\/jobs(?:\/[a-f0-9-]{36}(?:\/review)?)?$/);
     assert.equal(new Headers(init?.headers).get("Authorization"),"Bearer "+token);
     return fetch(local(addr.href),init);
   };
@@ -105,4 +112,9 @@ test("a workspace call reaches the real gateway, exchanges audio and reads its c
   assert.equal(report.status,"completed");assert.equal(report.duration,14);
   assert.deepEqual(report.transcript.map(turn=>turn.speaker),["Agent","Contact","Agent"]);
   assert.equal(report.transcript[2].text,"Would tomorrow work?");
+  const review=()=>reviewLiveCall(user,{id:job.id},async()=>state,update,appToGateway);
+  const results=await Promise.all([review(),review()]);
+  assert.deepEqual(results.map(call=>call.review),[notes,notes]);
+  assert.equal(reviewCount,1);
+  assert.deepEqual(state.liveCalls?.[0].review,notes);
 });

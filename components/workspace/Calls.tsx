@@ -1,27 +1,41 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { ArrowDownLeft, ArrowUpRight, ChevronRight, Download, Square, Volume2 } from "lucide-react";
-import { outcomes, type Call, type Direction, type Outcome } from "../../lib/types";
+import { outcomes, type Call, type Direction, type LiveCallView } from "../../lib/types";
 import { Button, downloadCsv, duration, Empty, Heading, InlineLink, Modal, outcomeLabel, timeStamp, type PanelProps } from "./ui";
-import { SearchBox } from "./Records";
-import { LiveHistory } from "./LiveCalls";
+import { matchesContactSearch, SearchBox } from "./Records";
+import { LiveHistory, liveStatusLabel } from "./LiveCalls";
 
 export function Calls({ data,liveEnabled }: PanelProps & {liveEnabled:boolean}) {
   const [search,setSearch] = useState("");
-  const [outcome,setOutcome] = useState<Outcome | "">("");
+  const [outcome,setOutcome] = useState("");
   const [direction,setDirection] = useState<Direction | "">("");
   const [campaign,setCampaign] = useState("");
   const [detail,setDetail] = useState("");
+  const [liveCalls,setLiveCalls] = useState<LiveCallView[]>([]);
   useEffect(() => { const p = new URLSearchParams(window.location.search); setDetail(p.get("call") || ""); setCampaign(p.get("campaign") || ""); }, []);
-  const filtered = data.calls.filter(c => (!outcome || c.outcome === outcome) && (!direction || c.direction === direction) && (!campaign || c.campaignId === campaign) && (c.name + " " + c.phone + " " + c.agentName + " " + c.summary).toLowerCase().includes(search.trim().toLowerCase())).sort((a,b) => b.createdAt.localeCompare(a.createdAt));
+  const query=search.trim().toLowerCase();
+  const activeCampaign=data.campaigns.some(c=>c.id===campaign) ? campaign : "";
+  const matchesText = (call:Call | LiveCallView,extra:string) => matchesContactSearch(call.name,call.phone,query) || `${call.agentName} ${call.summary || ""} ${extra}`.toLowerCase().includes(query) || call.transcript.some(line=>line.text.toLowerCase().includes(query));
+  const filtered = data.calls.filter(c => (!outcome || c.outcome === outcome) && (!direction || c.direction === direction) && (!activeCampaign || c.campaignId === activeCampaign) && matchesText(c,c.leadSource || c.source)).sort((a,b) => b.createdAt.localeCompare(a.createdAt));
+  const visibleLive = direction === "inbound" || activeCampaign ? [] : liveCalls.filter(c => (!outcome || outcome===`live:${c.status}`) && matchesText(c,`${liveStatusLabel[c.status]} ${c.callerId || ""} ${c.review?.summary || ""} ${c.review?.nextStep || ""}`));
   const call = data.calls.find(c => c.id === detail);
-  function exportFile() { downloadCsv("callswins-conversations.csv", [["Contact","Phone","Agent","Direction","Language","Outcome","Date","Seconds","Source","Mode","Summary"], ...filtered.map(c => [c.name,c.phone,c.agentName,c.direction,c.language,outcomeLabel[c.outcome],c.createdAt,c.duration,c.source,"Simulated",c.summary])]); }
-  return <><Heading title="Conversations" detail="Review call outcomes and read the conversation behind each result."><Button secondary disabled={!filtered.length} onClick={exportFile}><Download size={16}/>Export CSV (simulations)</Button></Heading>
-    <LiveHistory enabled={liveEnabled}/>
-    {liveEnabled && <h2 className="bd-simulation-heading">Simulated conversations</h2>}
-    <div className="bd-box"><div className="bd-tools"><SearchBox value={search} onChange={setSearch} placeholder="Search conversations"/><select aria-label="Filter by outcome" value={outcome} onChange={e => setOutcome(e.target.value as Outcome | "")}><option value="">All outcomes</option>{outcomes.map(o => <option key={o} value={o}>{outcomeLabel[o]}</option>)}</select><select aria-label="Filter by direction" value={direction} onChange={e => setDirection(e.target.value as Direction | "")}><option value="">All directions</option><option value="inbound">Inbound</option><option value="outbound">Outbound</option></select>
-    {data.campaigns.length > 0 && <select aria-label="Filter by campaign" value={campaign} onChange={e => setCampaign(e.target.value)}><option value="">All campaigns</option>{data.campaigns.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select>}</div>
-    {filtered.length ? <div className="bd-table-scroll"><table className="bd-table"><thead><tr><th>Contact</th><th>Agent</th><th>Outcome</th><th>Duration</th><th>Time</th><th><span className="bd-sr">Details</span></th></tr></thead><tbody>{filtered.map(c => <tr key={c.id}><td><button className="bd-record" onClick={() => setDetail(c.id)}><span className="bd-avatar">{c.direction === "inbound" ? <ArrowDownLeft size={16}/> : <ArrowUpRight size={16}/>}</span><span><b>{c.name}</b><small>{c.phone}</small></span></button></td><td>{c.agentName}</td><td><span className={"bd-pill "+c.outcome}>{outcomeLabel[c.outcome]}</span></td><td>{duration(c.duration)}</td><td>{timeStamp(c.createdAt)}</td><td><button className="bd-icon" aria-label={"View conversation with " + c.name} onClick={() => setDetail(c.id)}><ChevronRight size={16}/></button></td></tr>)}</tbody></table></div> : <Empty title={data.calls.length ? "No matching conversations" : "No conversations yet"} detail={data.calls.length ? "Change a filter or search for another contact." : "Run a test call or start a campaign to see the results here."} action={!data.calls.length && <InlineLink href="/workspace/agents">Open voice agents</InlineLink>}/>}</div>
+  const hasResults=filtered.length>0 || visibleLive.length>0;
+  const hasHistory=data.calls.length>0 || liveCalls.length>0;
+  function exportFile() {
+    const transcript=(c:Call | LiveCallView)=>c.transcript.map(line=>`${line.speaker}: ${line.text}`).join("\n");
+    const rows=[
+      ...filtered.map(c=>({date:c.createdAt,cells:[c.name,c.phone,c.agentName,c.direction,c.language,outcomeLabel[c.outcome],c.createdAt,c.duration,c.leadSource || c.source,"Simulated",c.summary,"",transcript(c),"","",""]})),
+      ...visibleLive.map(c=>({date:c.createdAt,cells:[c.name,c.phone,c.agentName,"outbound",c.language,liveStatusLabel[c.status],c.createdAt,c.duration,"Live test","Live",c.summary || "",c.callerId || "",transcript(c),c.review?.summary || "",c.review?.nextStep || "",c.review?.outcome || ""]})),
+    ].sort((a,b)=>b.date.localeCompare(a.date));
+    downloadCsv("callswins-conversations.csv",[["Contact","Phone","Agent","Direction","Language","Outcome or status","Date","Seconds","Source","Mode","Summary","Caller ID","Transcript","AI call notes","Next step","Caller response"],...rows.map(row=>row.cells)]);
+  }
+  return <><Heading title="Conversations" detail="Find live calls and simulations, read transcripts, and export results."><Button secondary disabled={!hasResults} onClick={exportFile}><Download size={16}/>Export CSV</Button></Heading>
+    <div className="bd-box"><div className="bd-tools"><SearchBox value={search} onChange={setSearch} placeholder="Search conversations"/><select aria-label="Filter by outcome" value={outcome} onChange={e => setOutcome(e.target.value)}><option value="">All results</option><optgroup label="Simulation outcomes">{outcomes.map(o => <option key={o} value={o}>{outcomeLabel[o]}</option>)}</optgroup>{(liveEnabled || liveCalls.length>0) && <optgroup label="Live call status">{Object.entries(liveStatusLabel).map(([value,label])=><option key={value} value={`live:${value}`}>{label}</option>)}</optgroup>}</select><select aria-label="Filter by direction" value={direction} onChange={e => setDirection(e.target.value as Direction | "")}><option value="">All directions</option><option value="inbound">Inbound</option><option value="outbound">Outbound</option></select>
+    {data.campaigns.length > 0 && <select aria-label="Filter by campaign" value={activeCampaign} onChange={e => setCampaign(e.target.value)}><option value="">All campaigns</option>{data.campaigns.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select>}</div></div>
+    <LiveHistory enabled={liveEnabled} calls={liveCalls} visibleCalls={visibleLive} setCalls={setLiveCalls}/>
+    {filtered.length>0 && <><h2 className="bd-simulation-heading">Simulated conversations</h2><div className="bd-box bd-table-scroll"><table className="bd-table"><thead><tr><th>Contact</th><th>Agent</th><th>Outcome</th><th>Duration</th><th>Time</th><th><span className="bd-sr">Details</span></th></tr></thead><tbody>{filtered.map(c => <tr key={c.id}><td><button className="bd-record" onClick={() => setDetail(c.id)}><span className="bd-avatar">{c.direction === "inbound" ? <ArrowDownLeft size={16}/> : <ArrowUpRight size={16}/>}</span><span><b>{c.name}</b><small>{c.phone}</small></span></button></td><td>{c.agentName}</td><td><span className={"bd-pill "+c.outcome}>{outcomeLabel[c.outcome]}</span></td><td>{duration(c.duration)}</td><td>{timeStamp(c.createdAt)}</td><td><button className="bd-icon" aria-label={"View conversation with " + c.name} onClick={() => setDetail(c.id)}><ChevronRight size={16}/></button></td></tr>)}</tbody></table></div></>}
+    {!hasResults && <div className="bd-box"><Empty title={hasHistory ? "No matching conversations" : "No conversations yet"} detail={hasHistory ? "Change a filter or search for another contact." : "Run a test call or start a campaign to see the results here."} action={!hasHistory && <InlineLink href="/workspace/agents">Open voice agents</InlineLink>}/></div>}
     {call && <Modal title="Conversation details" close={() => setDetail("")}><CallDetail c={call} previous={id => setDetail(id)}/></Modal>}</>;
 }
 function CallDetail({ c, previous }: { c: Call; previous: (id:string)=>void }) {

@@ -59,6 +59,20 @@ test("Sarvam chat uses the speaking model and returns only visible content",asyn
   await assert.rejects(empty.reply(input,controller.signal),/no spoken reply/);
   controller.abort();await assert.rejects(provider.reply(input,controller.signal),{name:"AbortError"});
 });
+test("Sarvam call notes request structured output and validate the model result",async()=>{
+  const sample={summary:"Confirmed that the audio was clear.",nextStep:"Share a demo time.",outcome:"callback"};
+  const transcript=[{speaker:"Contact" as const,text:"Can you call me tomorrow?"}];
+  const provider=createSpeechProvider({env,fetch:async(url,init)=>{
+    assert.equal(String(url),"https://api.sarvam.ai/v1/chat/completions");
+    const data=JSON.parse(String(init?.body));
+    assert.deepEqual(data.response_format,{type:"json_object"});
+    assert.equal(data.messages[1].content,"Contact: Can you call me tomorrow?");
+    return Response.json({choices:[{message:{content:JSON.stringify(sample)}}]});
+  }});
+  assert.deepEqual(await provider.review!(transcript),sample);
+  const bad=createSpeechProvider({env,fetch:async()=>Response.json({choices:[{message:{content:'{"summary":"Incorrect response"}'}}]})});
+  await assert.rejects(bad.review!(transcript),/invalid summary/);
+});
 test("Cartesia streams raw 8 kHz mu-law with per-language voice and propagates interruption",async()=>{
   const controller=new AbortController();
   let requestSignal:AbortSignal|undefined,cancelled=false;

@@ -4,6 +4,7 @@ import { Clock3, Download, Pause, Pencil, Play, Plus, Radio, RotateCw, Users } f
 import type { Campaign, ContactInput } from "../../lib/types";
 import { parseRows } from "./csv";
 import { messageOf } from "./http";
+import { matchesContactSearch, SearchBox } from "./Records";
 import { Button, downloadCsv, Empty, Heading, InlineLink, Modal, timeStamp, type PanelProps } from "./ui";
 
 type Editor = "new" | Campaign | null;
@@ -36,6 +37,8 @@ function CampaignEditor({ data, mutate, busy, existing, close }: PanelProps & {e
   const [phoneCol,setPhoneCol] = useState(1);
   const [source,setSource] = useState("csv");
   const [checked,setChecked] = useState<string[]>([]);
+  const [findContact,setFindContact] = useState("");
+  const savedContacts=data.contacts.filter(c=>!c.dnd && matchesContactSearch(c.name,c.phone,findContact));
   let rows: string[][] = [], invalid = "";
   try { rows = parseRows(raw); } catch (e) { invalid = messageOf(e); }
   const headers = rows[0] || [];
@@ -43,8 +46,10 @@ function CampaignEditor({ data, mutate, busy, existing, close }: PanelProps & {e
     setError(""); setRaw(text);
     try {
       const h = parseRows(text)[0] || [];
-      const n = h.findIndex(c => /name/i.test(c)), p = h.findIndex(c => /phone|mobile|tel/i.test(c));
-      setNameCol(n >= 0 ? n : 0); setPhoneCol(p >= 0 ? p : 1);
+      const n = h.findIndex(c => /name|^contact$/i.test(c));
+      const p = h.findIndex(c => /phone|mobile|\btel\b|^number$/i.test(c.replaceAll("_"," ")));
+      setNameCol(n >= 0 && n!==p ? n : p===0 ? 1 : 0);
+      setPhoneCol(p >= 0 ? p : n===1 ? 0 : 1);
     } catch { /* The input error is displayed under the preview. */ }
   }
   async function save(event:FormEvent<HTMLFormElement>) {
@@ -56,22 +61,35 @@ function CampaignEditor({ data, mutate, busy, existing, close }: PanelProps & {e
     if (existing) { if (await mutate({type:"campaign.edit",id:existing.id,...fields},"Campaign updated.")) close(); return; }
     let contacts:ContactInput[];
     if (source === "csv") {
-      if (invalid || rows.length < 2 || nameCol === phoneCol) {setError(invalid || "Include a header and at least one contact with distinct name and phone columns.");return;}
-      const custom = headers.map((key,index) => ({key:key.trim().toLowerCase().replace(/\s+/g,"_"),index})).filter(({index})=>index!==nameCol && index!==phoneCol);
+      if (invalid) return;
+      if (rows.length < 2 || nameCol === phoneCol) {setError("Include a header and at least one contact with distinct name and phone columns.");return;}
+      if (rows.length > 2001) {setError("Import at most 2,000 contacts per campaign.");return;}
+      const dataRows=rows.slice(1);
+      const incomplete=dataRows.findIndex(row=>!row[nameCol] || !row[phoneCol]);
+      if (incomplete!==-1) {setError("Enter a name and phone number for contact " + (incomplete+1) + ".");return;}
+      if (dataRows.some(row=>row.some((value,index)=>!!value && !headers[index] && index!==nameCol && index!==phoneCol))) {
+        setError("Give each populated custom column a heading.");
+        return;
+      }
+      const custom = headers.map((key,index) => ({key:key.trim().toLowerCase().replace(/\s+/g,"_"),index})).filter(({key,index})=>key && index!==nameCol && index!==phoneCol);
       if (new Set(custom.map(col=>col.key)).size!==custom.length) {setError("Each custom column needs a unique heading.");return;}
-      contacts = rows.slice(1).map(row => ({name:row[nameCol] || "",phone:(row[phoneCol] || "").replace(/^'(?=\+)/,""),variables:Object.fromEntries(custom.map(({key,index})=>[key,row[index] || ""]))}));
-    } else contacts = data.contacts.filter(c => checked.includes(c.id)).map(({name,phone})=>({name,phone}));
+      contacts = dataRows.map(row => ({
+        name:row[nameCol],
+        phone:row[phoneCol].replace(/^'(?=\+)/,""),
+        ...(custom.length ? {variables:Object.fromEntries(custom.map(({key,index})=>[key,row[index] || ""]))} : {}),
+      }));
+    } else contacts = data.contacts.filter(c => !c.dnd && checked.includes(c.id)).map(({name,phone})=>({name,phone}));
     if (!contacts.length || contacts.length > 2000) {setError("Select between 1 and 2,000 contacts.");return;}
     if (await mutate({type:"campaign.create",agentId:String(f.get("agent")),contacts,skipRecentDays:Number(f.get("skipRecentDays")),...fields},"Campaign saved.")) close();
   }
   return <form className="bd-form" onSubmit={save}><label>Campaign name<input name="name" defaultValue={existing?.name || ""} maxLength={100} required placeholder="e.g. December enquiries"/></label>
     {!existing && <><label>Voice agent<select name="agent" required>{data.agents.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
     <label>Contact source<select value={source} onChange={e=>setSource(e.target.value)}><option value="csv">Upload or paste a CSV</option><option value="saved">Saved contacts</option></select></label>
-    {source === "csv" ? <><div className="bd-file"><label>Upload CSV<input type="file" accept=".csv,.tsv,text/csv,text/tab-separated-values" onChange={async e => { const file = e.target.files?.[0]; if (!file) return; if(file.size > 80000){setError("Use a CSV smaller than 80 KB.");return;} try {setCsv(await file.text());} catch {setError("Unable to read this file.");} }}/></label><button type="button" className="bd-textlink" onClick={()=>downloadCsv("callswins-sample.csv",[["name","phone"],["Sample customer","2025550101"]])}><Download size={14}/>Sample CSV</button></div>
+    {source === "csv" ? <><div className="bd-file"><label>Upload CSV<input type="file" accept=".csv,.tsv,text/csv,text/tab-separated-values" onChange={async e => { const file = e.target.files?.[0]; if (!file) return; if(file.size > 80000){setCsv("");setError("Use a CSV smaller than 80 KB.");return;} try {setCsv(await file.text());} catch {setCsv("");setError("Unable to read this file.");} }}/></label><button type="button" className="bd-textlink" onClick={()=>downloadCsv("callswins-sample.csv",[["name","phone"],["Sample customer","+12025550101"]])}><Download size={14}/>Sample CSV</button></div>
     <label>Or paste contacts<textarea value={raw} onChange={e=>setCsv(e.target.value)} maxLength={80000} rows={3} placeholder={"name,phone\nSample customer,+12025550101"}/></label>
     {headers.length > 1 && <><div className="bd-grid2">{(["Name column","Phone column"] as const).map((label,i) => <label key={label}>{label}<select value={i ? phoneCol : nameCol} onChange={e => (i ? setPhoneCol : setNameCol)(Number(e.target.value))}>{headers.map((h,n)=><option key={n} value={n}>{h || "Column " + (n+1)}</option>)}</select></label>)}</div><small className="bd-muted"><Users size={13}/> {Math.max(0,rows.length-1)} contacts in preview</small></>}
     {headers.length > 2 && <p className="bd-form-note">Additional columns become brief variables. Use a header such as <code>area</code> as <code>{"{area}"}</code> in the agent brief.</p>}
-    {invalid && <div className="bd-alert" role="alert">{invalid}</div>}</> : <div className="bd-picklist">{data.contacts.filter(c => !c.dnd).length ? data.contacts.filter(c => !c.dnd).map(c => <label key={c.id}><input type="checkbox" checked={checked.includes(c.id)} onChange={e => setChecked(e.target.checked ? [...checked,c.id] : checked.filter(id=>id!==c.id))}/>{c.name} · {c.phone}</label>) : <span>No eligible saved contacts.</span>}</div>}</>}
+    {invalid && <div className="bd-alert" role="alert">{invalid}</div>}</> : <><SearchBox value={findContact} onChange={setFindContact} placeholder="Search saved contacts"/><div className="bd-picklist">{savedContacts.length ? savedContacts.map(c => <label key={c.id}><input type="checkbox" checked={checked.includes(c.id)} onChange={e => setChecked(e.target.checked ? [...checked,c.id] : checked.filter(id=>id!==c.id))}/>{c.name} · {c.phone}</label>) : <span>{findContact.trim() ? "No matching eligible contacts." : "No eligible saved contacts."}</span>}</div>{checked.length>0 && <small role="status">{checked.length} selected</small>}</>}</>}
     <div className="bd-grid2"><label>Opening hour (IST)<input name="startHour" type="number" min={0} max={23} required defaultValue={existing?.startHour ?? 0}/></label><label>Closing hour (IST)<input name="endHour" type="number" min={1} max={24} required defaultValue={existing?.endHour ?? 24}/></label></div>
     <div className="bd-grid2"><label>Parallel channels<input name="channels" type="number" min={1} max={25} required defaultValue={existing?.channels ?? 1}/></label>{!existing && <label>Skip calls in last N days<input name="skipRecentDays" type="number" min={0} max={365} required defaultValue={0}/></label>}</div>
     <fieldset className="bd-days"><legend>Calling days (IST)</legend>{weekdays.map((day,i) => <label key={day}><input type="checkbox" name="days" value={i} defaultChecked={!existing?.days || existing.days.includes(i)}/>{day}</label>)}</fieldset>

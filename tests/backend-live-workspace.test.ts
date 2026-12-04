@@ -1,17 +1,19 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, test } from "node:test";
 import { NextRequest } from "next/server";
 import { GET, POST } from "../app/api/live/route";
+import { GET as getRecipients, POST as saveRecipients } from "../app/api/live/recipients/route";
 import { GET as loadWorkspace } from "../app/api/workspace/route";
 import { emptyWorkspace, mutate } from "../lib/domain";
 import { localRegister,localUpdate } from "../lib/local";
 import { remoteUser } from "../lib/remote";
 import type { Workspace } from "../lib/types";
-import { liveCapabilities, presentLiveCall, refreshLiveCall, submitLiveCall, type LiveOperator } from "../lib-live/workspace";
+import { changeRecipients, readRecipients } from "../lib-live/recipients";
+import { liveCapabilities, presentLiveCall, refreshLiveCall, reviewLiveCall, submitLiveCall, type LiveOperator } from "../lib-live/workspace";
 
 const phone="+919123450001";
 const operator:LiveOperator={id:"operator-1",email:"operator@example.test",name:"Operator",trustedIdentity:true};
@@ -54,6 +56,89 @@ test("live tests require trusted operator identity, approved Indian number, conf
   assert.equal(liveCapabilities(operator).enabled,false);
 });
 
+test("confirmed operator adds and removes normalized recipients, and removed numbers cannot be dialed",async()=>{
+  const {input,update,read}=fixtures();
+  process.env.TAALPOST_LIVE_TEST_NUMBERS=phone+", unconfigured";
+  const addedNumber="+919123450046";
+  await assert.rejects(changeRecipients(operator.id,{action:"add",phone:addedNumber},update),/permission/);
+  await assert.rejects(changeRecipients(operator.id,{action:"add",phone:"+12025550100",confirmed:true},update),/Indian test number/);
+  await update(s=>{mutate(s,{type:"contact.add",name:"Do not call",phone:"+919123450047"});mutate(s,{type:"contact.dnd",id:s.contacts[0].id,dnd:true});});
+  await assert.rejects(changeRecipients(operator.id,{action:"add",phone:"+919123450047",confirmed:true},update),/do-not-call/);
+  const added=await changeRecipients(operator.id,{action:"add",phone:"(91234) 50046",confirmed:true},update);
+  assert.deepEqual(added,{numbers:[phone,addedNumber],canManage:true,phone:addedNumber});
+  assert.deepEqual(await changeRecipients(operator.id,{action:"add",phone:addedNumber,confirmed:true},update),added);
+  assert.deepEqual(readRecipients("different-user",await read()),[]);
+  const saved=await read();
+  const forged=structuredClone(saved);
+  forged.liveRecipients!.numbers.push("+919123450047");
+  assert.deepEqual(readRecipients(operator.id,forged),[]);
+  await changeRecipients(operator.id,{action:"remove",phone},update);
+  await assert.rejects(submitLiveCall(operator,input,update,noNetwork),/approved test number/);
+  const accepted=await submitLiveCall(operator,{...input,phone:addedNumber},update,async()=>json({id:"added-recipient"}));
+  assert.equal(accepted.phone,addedNumber);
+  await changeRecipients(operator.id,{action:"remove",phone:addedNumber},update);
+  assert.deepEqual(liveCapabilities(operator,await read()),{enabled:false,canManageRecipients:true,numbers:[]});
+  const synced=await refreshLiveCall(operator,{id:accepted.id},read,update,async()=>json({
+    id:"added-recipient",status:"completed",duration:3,transcript:[],
+  }));
+  assert.equal(synced.status,"completed");
+});
+
+test("a rejected caller ID releases the destination and preserves same-request call identity",async()=>{
+  const {input,update}=fixtures();
+  const choice="+918055550001";
+  const rejected=await submitLiveCall(operator,{...input,callerId:choice},update,async(_url,init)=>{
+    assert.equal(JSON.parse(String(init?.body)).callerId,choice);
+    return Response.json({reason:"caller_id_unavailable"},{status:422});
+  });
+  assert.equal(rejected.status,"failed");
+  assert.equal(rejected.callerId,choice);
+  assert.match(rejected.summary || "",/active Vobiz caller ID/);
+  const stable=await submitLiveCall(operator,{...input,id:input.id.toUpperCase(),callerId:choice},update,noNetwork);
+  assert.equal(stable.id,input.id);
+  assert.equal(stable.status,"failed");
+  await assert.rejects(submitLiveCall(operator,{...input,callerId:"+918055550002"},update,noNetwork),/different call/);
+  const fresh=await submitLiveCall(operator,{...input,id:randomUUID(),callerId:"+918055550002"},update,async()=>json({id:"alternative-caller"}));
+  assert.equal(fresh.status,"queued");
+});
+
+test("channel rejection allows a fresh request while intermediary failures preserve the original request",async()=>{
+  const {input,update}=fixtures();
+  const busy=await submitLiveCall(operator,input,update,async()=>Response.json({reason:"channels_in_use"},{status:429}));
+  assert.equal(busy.status,"failed");
+  assert.match(busy.summary || "",/All call channels are in use/);
+  const unavailable=await submitLiveCall(operator,{...input,id:randomUUID()},update,async()=>Response.json({reason:"voice_unconfigured"},{status:422}));
+  assert.equal(unavailable.status,"failed");
+  assert.match(unavailable.summary || "",/voice/);
+  const id=randomUUID();
+  const uncertain=await submitLiveCall(operator,{...input,id},update,async()=>new Response("Cloud proxy rate limit",{status:429}));
+  assert.equal(uncertain.status,"unconfirmed");
+  await assert.rejects(submitLiveCall(operator,{...input,id:randomUUID()},update,noNetwork),/already exists/);
+});
+
+test("legacy receipt requires its original gateway URL and migrates before a hostname change",async()=>{
+  const {input,update,read}=fixtures();
+  const job="existing-gateway-job";
+  await submitLiveCall(operator,input,update,async()=>json({id:job}));
+  await update(s=>{
+    s.liveCalls![0].gatewayProof=createHmac("sha256",process.env.TAALPOST_TELEPHONY_TOKEN!)
+      .update(JSON.stringify([gateway,operator.id,input.id,job])).digest("hex");
+  });
+  const revisedHost="https://other-gateway.invalid/jobs";
+  process.env.TAALPOST_TELEPHONY_URL=revisedHost;
+  await assert.rejects(refreshLiveCall(operator,{id:input.id},read,update,noNetwork),/could not be verified/);
+  const report={id:job,status:"completed",duration:20,transcript:[]};
+  process.env.TAALPOST_TELEPHONY_URL=gateway;
+  const migrated=await refreshLiveCall(operator,{id:input.id},read,update,async()=>json(report));
+  assert.match(migrated.gatewayProof || "",/^v2:[0-9a-f]{64}$/);
+  process.env.TAALPOST_TELEPHONY_URL=revisedHost;
+  const reply=await refreshLiveCall(operator,{id:input.id},read,update,async(url)=>{
+    assert.equal(String(url),revisedHost+"/"+job);
+    return json(report);
+  });
+  assert.equal(reply.status,"completed");
+});
+
 test("persisted requests reuse the gateway UUID through an uncertain receipt; changed or overlapping requests are rejected",async()=>{
   const {input,update,read}=fixtures();
   const keys:string[]=[];
@@ -90,8 +175,34 @@ test("carrier updates are receipt-bound, persist actual transcripts and never ro
   assert.equal(completed.status,"completed");assert.deepEqual((await read()).liveCalls?.[0].transcript,report.transcript);
   const stale=await refreshLiveCall(operator,refresh,read,update,async()=>json({...report,status:"ringing",transcript:[],duration:0}));
   assert.equal(stale.status,"completed");assert.equal(stale.duration,41);
+  await assert.rejects(refreshLiveCall(operator,refresh,read,update,async()=>new Response("not JSON")),/invalid status report/);
   await update(s=>{s.liveCalls![0].gatewayId="another-customers-job";});
   await assert.rejects(refreshLiveCall(operator,refresh,read,update,noNetwork),/could not be verified/);
+});
+
+test("AI review requires a completed conversation and a trusted receipt, then persists the first result",async()=>{
+  const {input,update,read}=fixtures();
+  await submitLiveCall(operator,input,update,async()=>json({id:"review-job"}));
+  const request={action:"review",id:input.id};
+  await assert.rejects(reviewLiveCall(operator,request,read,update,noNetwork),/completed call with a caller transcript/);
+  const report={id:"review-job",status:"completed",duration:21,transcript:[{speaker:"Contact",text:"Call tomorrow."}]};
+  await refreshLiveCall(operator,{id:input.id},read,update,async()=>json(report));
+  await changeRecipients(operator.id,{action:"remove",phone},update);
+  await assert.rejects(reviewLiveCall({...operator,trustedIdentity:false},request,read,update,noNetwork),/unavailable for this account/);
+  await assert.rejects(reviewLiveCall(operator,request,read,update,async()=>new Response(null,{status:503})),{status:503});
+  await assert.rejects(reviewLiveCall(operator,request,read,update,async()=>json({review:{summary:"Missing fields."}})),{status:502});
+  const expected={summary:"The caller requested a callback.",nextStep:"Call tomorrow.",outcome:"callback"};
+  const reviewed=await reviewLiveCall(operator,request,read,update,async(url,init)=>{
+    assert.equal(String(url),gateway+"/review-job/review");
+    assert.equal(init?.method,"POST");
+    assert.equal(new Headers(init?.headers).get("Authorization"),"Bearer "+process.env.TAALPOST_TELEPHONY_TOKEN);
+    return json({review:expected});
+  });
+  assert.deepEqual(presentLiveCall(reviewed).review,expected);
+  assert.deepEqual((await read()).liveCalls?.[0].review,expected);
+  assert.deepEqual((await reviewLiveCall(operator,request,read,update,noNetwork)).review,expected);
+  await update(s=>{s.liveCalls![0].gatewayId="different-review-job";});
+  await assert.rejects(reviewLiveCall(operator,request,read,update,noNetwork),/could not be verified/);
 });
 
 test("live API requires session and provisioned local identity; workspace JSON excludes gateway internals",async()=>{
@@ -103,13 +214,25 @@ test("live API requires session and provisioned local identity; workspace JSON e
   assert.equal((await GET(req(undefined,false))).status,401);
   assert.equal((await (await GET(req())).json()).enabled,false);
   assert.equal((await POST(req({action:"queue"}))).status,403);
+  assert.equal((await getRecipients(req(undefined,false))).status,401);
+  assert.deepEqual(await (await getRecipients(req())).json(),{numbers:[],canManage:false});
+  assert.equal((await saveRecipients(req({action:"add",phone,confirmed:true}))).status,403);
   process.env.TAALPOST_LIVE_LOCAL_OPERATOR_IDS=user.user.id;
   assert.equal((await (await GET(req())).json()).enabled,true);
+  const originDenied = new NextRequest("http://localhost/api/live/recipients",{method:"POST",headers:{Origin:"https://outside.invalid",Cookie:cookie,"Content-Type":"application/json"},
+    body:JSON.stringify({action:"add",phone:"+919123450086",confirmed:true})});
+  assert.equal((await saveRecipients(originDenied)).status,403);
+  assert.deepEqual(await (await saveRecipients(req({action:"add",phone:"+91 91234 50086",confirmed:true}))).json(),
+    {canManage:true,numbers:[phone,"+919123450086"],phone:"+919123450086"});
+  assert.deepEqual(await (await GET(new NextRequest("http://localhost/api/live?capabilities=1",{headers:{Cookie:cookie}}))).json(),
+    {canManageRecipients:true,numbers:[phone,"+919123450086"],enabled:true});
   const {input,update,read}=fixtures();
   await submitLiveCall(operator,input,update,async()=>json({id:"owned-job"}));
   const calls=(await read()).liveCalls;
   localUpdate(user.user.id,s=>{s.liveCalls=calls;});
-  assert.equal("liveCalls" in await (await loadWorkspace(req())).json(),false);
+  const workspace=await (await loadWorkspace(req())).json();
+  assert.equal("liveCalls" in workspace,false);
+  assert.equal("liveRecipients" in workspace,false);
   const history=await (await GET(req())).json(); assert.equal(history.calls.length,1);assert.equal("gatewayProof" in history.calls[0],false);
 });
 

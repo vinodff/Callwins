@@ -1,46 +1,107 @@
 "use client";
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { PhoneCall, RefreshCw } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type Dispatch, type FormEvent, type SetStateAction } from "react";
+import { PhoneCall, Plus, RefreshCw } from "lucide-react";
 import type { Agent, LiveCallView as LiveCall } from "../../lib/types";
 import { api, messageOf } from "./http";
+import { AddRecipient, useCallerIds } from "./Numbers";
 import { Button, duration, Modal, timeStamp } from "./ui";
 
-export type LiveAccess = {enabled:boolean; numbers:string[]};
-const labels:Record<LiveCall["status"],string> = {
+export type LiveAccess = {enabled:boolean; canManageRecipients:boolean; numbers:string[]};
+export const liveStatusLabel:Record<LiveCall["status"],string> = {
   submitting:"Submitting request", unconfirmed:"Receipt unconfirmed", queued:"Queued", ringing:"Ringing",
   connected:"Connected", completed:"Completed", failed:"Failed", "no-answer":"No answer", busy:"Busy",
 };
 const polling = (call:LiveCall) => (call.status==="submitting" && call.retryAt>Date.now()) || (call.hasReceipt && ["queued","ringing","connected"].includes(call.status));
 
-export function LiveDial({agent,numbers,close,onQueued}:{agent:Agent;numbers:string[];close:()=>void;onQueued:(id:string)=>void}) {
-  const [phone,setPhone]=useState("");
+export function LiveDial({agent,live,close,onQueued,onNumbersChange}: {
+  agent:Agent;
+  live:LiveAccess;
+  close:()=>void;
+  onQueued:(id:string)=>void;
+  onNumbersChange:(numbers:string[])=>void;
+}) {
+  const {numbers,canManageRecipients} = live;
+  const callers = useCallerIds();
+  const [phone,setPhone]=useState(numbers.length===1 ? numbers[0] : "");
+  const [name,setName]=useState("");
+  const [callerId,setCallerId]=useState("");
   const [confirmed,setConfirmed]=useState(false);
   const [busy,setBusy]=useState(false);
+  const [adding,setAdding]=useState(!numbers.length && canManageRecipients);
+  const [addingBusy,setAddingBusy]=useState(false);
+  const [notice,setNotice]=useState("");
   const [error,setError]=useState("");
+  const recipientInput=useRef<HTMLInputElement>(null);
+  const phoneSelect=useRef<HTMLSelectElement>(null);
+  const submitting=useRef(false);
   const request=useRef({fingerprint:"",id:""});
+  const callerRequired=!!callers.data && !callers.data.defaultCallerId;
+  useEffect(()=>{
+    if (adding) recipientInput.current?.focus();
+    else phoneSelect.current?.focus();
+  },[adding]);
   async function dial(e:FormEvent<HTMLFormElement>) {
-    e.preventDefault(); if (busy || !confirmed) return;
-    const name=String(new FormData(e.currentTarget).get("name"));
-    const fingerprint=JSON.stringify([agent.id,phone,name]);
+    e.preventDefault();
+    if (submitting.current || !confirmed || !phone || !name.trim() || callers.loading || (callerRequired && !callerId)) return;
+    const contactName=name.trim();
+    const fingerprint=JSON.stringify([agent.id,phone,contactName,callerId]);
     if (request.current.fingerprint!==fingerprint) request.current={fingerprint,id:crypto.randomUUID()};
-    setBusy(true); setError("");
+    submitting.current=true;
+    setBusy(true);
+    setError("");
     try {
-      const result=await api<{call:LiveCall}>("/api/live",{action:"queue",id:request.current.id,agentId:agent.id,phone,name,confirmed});
+      const result=await api<{call:LiveCall}>("/api/live",{action:"queue",id:request.current.id,agentId:agent.id,phone,name:contactName,confirmed,...(callerId ? {callerId} : {})});
+      if (result.call.status==="failed" && !result.call.hasReceipt) {
+        request.current={fingerprint:"",id:""};
+        setConfirmed(false);
+        setError(result.call.summary || "The carrier could not accept the call. Check your caller ID and try again.");
+        return;
+      }
       onQueued(result.call.id);
-    } catch(err) { setError(messageOf(err)); setBusy(false); }
+    } catch(err) {
+      setError(messageOf(err));
+    } finally {
+      submitting.current=false;
+      setBusy(false);
+    }
   }
-  return <Modal title="Place a live test call" close={()=>{if (!busy) close();}}>
-    <p className="bd-form-note">{agent.name} will place a real outbound call through your connected carrier. Carrier and AI usage charges may apply.</p>
-    <form onSubmit={dial} className="bd-form"><label>Contact name<input name="name" maxLength={100} required autoComplete="off"/></label>
-      <label>Approved test number<select required value={phone} onChange={e=>{setPhone(e.target.value);setConfirmed(false);}}><option value="">Choose a number</option>{numbers.map(n=><option key={n}>{n}</option>)}</select></label>
-      <label className="bd-live-confirm"><input type="checkbox" required checked={confirmed} disabled={!phone} onChange={e=>setConfirmed(e.target.checked)}/><span>I have permission to place this real call to {phone || "the selected number"} now.</span></label>
-      {error && <p className="bd-alert" role="alert">{error}</p>}
-      <div className="bd-actions"><Button secondary disabled={busy} onClick={close}>Cancel</Button><Button type="submit" busy={busy} disabled={!phone || !confirmed}><PhoneCall size={15}/>Place real call</Button></div>
-    </form></Modal>;
+  const otherCallers=callers.data?.callerIds.filter(number=>number!==callers.data?.defaultCallerId) || [];
+  return <Modal title="Place a live test call" close={()=>{if (!busy && !addingBusy) close();}}>
+    {adding ? <>
+      <p className="bd-form-note">Save a recipient to use for this call and future live tests.</p>
+      <AddRecipient inputRef={recipientInput} onBusyChange={setAddingBusy} close={()=>{if (numbers.length) setAdding(false); else close();}} onAdded={({numbers,phone})=>{
+        onNumbersChange(numbers);setPhone(phone);setConfirmed(false);setAdding(false);setNotice("Added " + phone + " as an approved test recipient.");
+      }}/>
+    </> : <>
+      <p className="bd-form-note">{agent.name} will place a real outbound call through your connected carrier. Carrier and AI usage charges may apply.</p>
+      <form onSubmit={dial} className="bd-form">
+        <label>Contact name<input name="name" maxLength={100} required autoComplete="off" value={name} disabled={busy} onChange={event=>setName(event.target.value)}/></label>
+        <label>Approved test number<select ref={phoneSelect} required value={phone} disabled={busy} onChange={event=>{setPhone(event.target.value);setConfirmed(false);}}>
+          <option value="">Choose a number</option>
+          {numbers.map(number=><option key={number}>{number}</option>)}
+        </select></label>
+        {canManageRecipients && <div><button className="bd-textlink" type="button" disabled={busy} onClick={()=>{setError("");setNotice("");setAdding(true);}}><Plus size={14} aria-hidden="true"/>Add another test number</button></div>}
+        {!!otherCallers.length && <label>Caller ID<select required={callerRequired} value={callerId} disabled={busy} onChange={event=>{setCallerId(event.target.value);setConfirmed(false);}}>
+          <option value="">{callers.data?.defaultCallerId ? callers.data.defaultCallerId + " (default)" : "Choose a caller ID"}</option>
+          {otherCallers.map(number=><option key={number}>{number}</option>)}
+        </select></label>}
+        {!otherCallers.length && callers.data?.defaultCallerId && <p className="bd-form-note">Calling from {callers.data.defaultCallerId}.</p>}
+        {callers.loading && <p className="bd-form-note" role="status">Checking available caller IDs…</p>}
+        {callerRequired && !otherCallers.length && <p className="bd-form-note" role="status">No active Vobiz caller ID is available. Check your numbers in Integrations.</p>}
+        {callers.error && <p className="bd-form-note" role="status">Caller ID options could not load. The call will use your default caller ID.</p>}
+        <label className="bd-live-confirm"><input type="checkbox" required checked={confirmed} disabled={busy || !phone} onChange={event=>setConfirmed(event.target.checked)}/><span>I have permission to place this real call to {phone || "the selected number"} now.</span></label>
+        {error && <p className="bd-alert" role="alert">{error}</p>}
+        <div className="bd-actions">
+          <Button secondary disabled={busy} onClick={close}>Cancel</Button>
+          <Button type="submit" busy={busy} disabled={!phone || !confirmed || !name.trim() || callers.loading || (callerRequired && !callerId)}><PhoneCall size={15} aria-hidden="true"/>Place real call</Button>
+        </div>
+      </form>
+    </>}
+    <p className="bd-number-feedback" role="status">{notice}</p>
+  </Modal>;
 }
 
-export function LiveHistory({enabled}:{enabled:boolean}) {
-  const [calls,setCalls]=useState<LiveCall[]>([]);
+export function LiveHistory({enabled,calls,visibleCalls,setCalls}:{enabled:boolean;calls:LiveCall[];visibleCalls:LiveCall[];setCalls:Dispatch<SetStateAction<LiveCall[]>>}) {
   const [detail,setDetail]=useState("");
   const [error,setError]=useState("");
   const [retryOpen,setRetryOpen]=useState(false);
@@ -51,14 +112,14 @@ export function LiveHistory({enabled}:{enabled:boolean}) {
   const call=calls.find(row=>row.id===detail);
   const merge=useCallback((latest:LiveCall)=>{
     setCalls(old=>[latest,...old.filter(row=>row.id!==latest.id)].sort((a,b)=>b.createdAt.localeCompare(a.createdAt)));
-  },[]);
+  },[setCalls]);
   useEffect(()=>{
     let active=true;
     const target=new URLSearchParams(window.location.search).get("live");
     if (target) setDetail(target);
     void api<{calls:LiveCall[]}>("/api/live").then(r=>{if(active)setCalls(r.calls);}).catch(e=>{if(active)setError(messageOf(e));});
     return ()=>{active=false;};
-  },[]);
+  },[setCalls]);
   const pendingIds=calls.filter(polling).map(row=>row.id).join(",");
   useEffect(()=>{
     if (!enabled || !pendingIds) return;
@@ -84,7 +145,7 @@ export function LiveHistory({enabled}:{enabled:boolean}) {
     const timeout=setTimeout(()=>setNow(Date.now()),wait);
     return ()=>clearTimeout(timeout);
   },[call?.status,call?.retryAt]);
-  async function action(command:"refresh"|"retry") {
+  async function action(command:"refresh"|"retry"|"review") {
     if (!call || handling.current) return;
     handling.current=true; setBusy(true);setError("");
     try {
@@ -93,18 +154,22 @@ export function LiveHistory({enabled}:{enabled:boolean}) {
     }catch(e){setError(messageOf(e));}finally{handling.current=false;setBusy(false);}
   }
   function close() {setDetail("");setRetryOpen(false);setError("");}
-  if (!calls.length && !error) return null;
+  if (!visibleCalls.length && !call && !error) return null;
   return <section className="bd-box bd-live-history"><div className="bd-box-title"><h2>Live carrier calls</h2></div>
     {error && !call && <div className="bd-alert" role="alert">{error}</div>}
-    {calls.map(c=><button key={c.id} className="bd-activity-row bd-live-row" onClick={()=>{setDetail(c.id);setError("");setRetryOpen(false);}}><span className="bd-avatar"><PhoneCall size={16}/></span><span><b>{c.name}</b><small>{c.phone} · {c.agentName} · {timeStamp(c.createdAt)}</small></span><span className="bd-pill">{labels[c.status]}</span></button>)}
+    {visibleCalls.map(c=><button key={c.id} className="bd-activity-row bd-live-row" onClick={()=>{setDetail(c.id);setError("");setRetryOpen(false);}}><span className="bd-avatar"><PhoneCall size={16}/></span><span><b>{c.name}</b><small>{c.phone} · {c.agentName} · {timeStamp(c.createdAt)}</small></span><span className="bd-pill">{liveStatusLabel[c.status]}</span></button>)}
     {call && <Modal title="Live call details" close={close}><div className="bd-detail">
-      <div className="bd-between"><h3>{call.name}</h3><span className="bd-pill" role="status">{labels[call.status]}</span></div><p>{call.phone} · {timeStamp(call.createdAt)}</p>
-      <dl className="bd-facts">{Object.entries({Agent:call.agentName,Language:call.language,Duration:duration(call.duration),Direction:"Outbound"}).map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
+      <div className="bd-between"><h3>{call.name}</h3><span className="bd-pill" role="status">{liveStatusLabel[call.status]}</span></div><p>{call.phone} · {timeStamp(call.createdAt)}</p>
+      <dl className="bd-facts">{Object.entries({Agent:call.agentName,Language:call.language,Duration:duration(call.duration),Direction:"Outbound",...(call.callerId ? {"Caller ID":call.callerId} : {})}).map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
       {call.summary && <><h4>Carrier summary</h4><p>{call.summary}</p></>}
+      {call.review ? <><h4>AI call notes</h4><p>{call.review.summary}</p>{call.review.nextStep && <p><b>Next step</b> {call.review.nextStep}</p>}</> : enabled && call.hasReceipt && call.status==="completed" && call.transcript.some(line=>line.speaker==="Contact") && <div>
+        <Button secondary busy={busy || autoRefreshing} onClick={()=>void action("review")}>Generate AI call notes</Button>
+        <p className="bd-form-note">Sarvam reads the transcript to suggest a summary and next step.</p>
+      </div>}
       <h4>Call transcript</h4>{call.transcript.length ? <ol className="bd-transcript">{call.transcript.map((line,i)=><li key={i}><b>{line.speaker}</b><p>{line.text}</p></li>)}</ol> : <p className="bd-form-note">The call transcript is not available yet.</p>}
       {error && <div className="bd-alert" role="alert">{error}</div>}
       {enabled && call.hasReceipt && <Button secondary busy={busy || autoRefreshing} onClick={()=>void action("refresh")}><RefreshCw size={15}/>Refresh carrier status</Button>}
-      {enabled && !call.hasReceipt && (call.status==="unconfirmed" || call.retryAt<=now) && <div className="bd-form"><p className="bd-form-note">The carrier receipt is unconfirmed. Retrying sends the same request ID and may place the call if the carrier has not received it.</p>
+      {enabled && !call.hasReceipt && (call.status==="unconfirmed" || (call.status==="submitting" && call.retryAt<=now)) && <div className="bd-form"><p className="bd-form-note">The carrier receipt is unconfirmed. Retrying sends the same request ID and may place the call if the carrier has not received it.</p>
         {!retryOpen ? <div><Button secondary onClick={()=>setRetryOpen(true)}>Retry existing request</Button></div> : <div className="bd-actions"><Button secondary onClick={()=>setRetryOpen(false)}>Cancel</Button><Button busy={busy || autoRefreshing} onClick={()=>void action("retry")}>Confirm retry to {call.phone}</Button></div>}</div>}
     </div></Modal>}</section>;
 }

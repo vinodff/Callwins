@@ -40,7 +40,13 @@ test("sessions, durable data, user isolation, rollback, authenticated lead intak
   assert.equal((await lead(req(path,input),context)).status,401);
   const candidate=await lead(req(path,input,"",headers),context);
   assert.equal(candidate.status,202);const result=await candidate.json();assert.equal(result.simulated,true);
-  assert.equal((await (await lead(req(path,input,"",headers),context)).json()).callId,result.callId);
+  const observer=new DatabaseSync(dbPath,{readOnly:true});
+  try {
+    const version=observer.prepare("PRAGMA data_version");
+    const before=version.get()?.data_version;
+    assert.equal((await (await lead(req(path,input,"",headers),context)).json()).callId,result.callId);
+    assert.equal(version.get()?.data_version,before);
+  } finally { observer.close(); }
   assert.equal((await lead(req(path,{...input,phone:"9000000021"},"",headers),context)).status,409);
   assert.equal((await save({type:"integration.rotate"},cookie)).status,200);
   assert.equal((await lead(req(path,input,"",headers),context)).status,401);

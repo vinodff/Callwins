@@ -11,7 +11,7 @@ const greetings: Record<Language,string> = {English:"Hello! Is this a good time 
 type Draft = { id?: string; name: string; language: Language; voice: string; brief: string };
 const blank: Draft = { name: "", language: "Hindi", voice: "Mira", brief: "" };
 
-export function Agents({ data, mutate, busy,live }: PanelProps & {live:LiveAccess}) {
+export function Agents({ data, mutate, busy,live,onNumbersChange }: PanelProps & {live:LiveAccess;onNumbersChange:(numbers:string[])=>void}) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [test, setTest] = useState<Agent | null>(null);
   const [carrierAgent,setCarrierAgent]=useState<Agent|null>(null);
@@ -42,7 +42,7 @@ export function Agents({ data, mutate, busy,live }: PanelProps & {live:LiveAcces
         <div className={"bd-agent-banner shade-" + (i % 3)} aria-hidden><div className="bd-wave">{Array.from({length: 44}, (_, j) => <i key={j} style={{height: Math.round(9 + Math.abs(Math.cos((i+j)*.43)*Math.sin(j*.24))*54) + "px"}}/>)}</div><span className="bd-agent-glyph"><AudioLines size={21}/></span></div>
         <div className="bd-agent-info"><h2>{agent.name}</h2><div className="bd-meta"><Globe2 size={14}/>{agent.language}<span>·</span>{agent.voice}</div><p>{agent.brief}</p>
           <div className="bd-card-actions"><Button secondary onClick={() => setTest(agent)}><Phone size={14}/>Test call</Button><button className="bd-icon" onClick={() => setDraft({...agent})} aria-label={"Edit " + agent.name} title="Edit agent"><Pencil size={16}/></button><button className="bd-icon" onClick={() => setRemove(agent)} aria-label={"Delete " + agent.name} title="Delete agent"><Trash2 size={16}/></button></div>
-          {live.enabled && <button className="bd-textlink bd-live-action" onClick={()=>setCarrierAgent(agent)}>Place live test call</button>}
+          {(live.enabled || live.canManageRecipients) && <button className="bd-textlink bd-live-action" onClick={()=>setCarrierAgent(agent)}>Place live test call</button>}
         </div></article>)}</div>}
     {draft && <Modal title={draft.id ? "Edit voice agent" : "New voice agent"} close={() => setDraft(null)}><form className="bd-form" onSubmit={save}>
       <label>Agent name<input required autoFocus value={draft.name} maxLength={80} onChange={e => setDraft({...draft, name:e.target.value})} placeholder="e.g. Mira from Acme"/></label>
@@ -59,7 +59,7 @@ export function Agents({ data, mutate, busy,live }: PanelProps & {live:LiveAcces
         <label>Test outcome<select name="scenario">{outcomes.map(o => <option key={o} value={o}>{outcomeLabel[o]}</option>)}</select></label></div>
         <div className="bd-actions"><Button secondary onClick={() => setTest(null)}>Cancel</Button><Button type="submit" busy={busy}>Run simulation</Button></div>
       </form></Modal>}
-    {carrierAgent && <LiveDial agent={carrierAgent} numbers={live.numbers} close={()=>setCarrierAgent(null)} onQueued={id=>{setCarrierAgent(null);router.push("/workspace/calls?live="+encodeURIComponent(id));}}/>}
+    {carrierAgent && <LiveDial agent={carrierAgent} live={live} onNumbersChange={onNumbersChange} close={()=>setCarrierAgent(null)} onQueued={id=>{setCarrierAgent(null);router.push("/workspace/calls?live="+encodeURIComponent(id));}}/>}
     {remove && <Modal title="Delete voice agent?" close={() => setRemove(null)}><p className="bd-form-note">Remove {remove.name} from this workspace? Its past conversations will remain in your history.</p>
       <div className="bd-actions"><Button secondary onClick={() => setRemove(null)}>Cancel</Button><Button busy={busy} onClick={async () => { if (await mutate({type:"agent.delete", id:remove.id}, "Agent deleted.")) setRemove(null); }}>Delete agent</Button></div></Modal>}
   </>;

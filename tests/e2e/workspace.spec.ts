@@ -66,7 +66,7 @@ test("processes a mapped CSV campaign and deduplicates an authenticated lead",as
   await page.getByRole("button",{name:"New campaign"}).click();
   const editor=page.getByRole("dialog",{name:"New campaign"});
   await editor.getByLabel("Campaign name").fill("Browser import");
-  await editor.getByLabel("Upload CSV").setInputFiles({name:"sample.csv",mimeType:"text/csv",buffer:Buffer.from("mobile,customer name,area\r\n+12025550131,Ananya QA,Pune\r\n+12025550132,Reva QA,Kochi\r\n")});
+  await editor.getByLabel("Upload CSV").setInputFiles({name:"sample.csv",mimeType:"text/csv",buffer:Buffer.from("mobile,contact,area\r\n+12025550131,Ananya QA,Pune\r\n00919000000132,Reva QA,Kochi\r\n")});
   await expect(editor.getByLabel("Name column")).toHaveValue("1");
   await expect(editor.getByLabel("Phone column")).toHaveValue("0");
   await editor.getByLabel("Parallel channels").fill("2");
@@ -77,6 +77,14 @@ test("processes a mapped CSV campaign and deduplicates an authenticated lead",as
   await campaign.getByRole("link",{name:"Results"}).click();
   await expect(page.getByRole("button",{name:"View conversation with Ananya QA"})).toBeVisible();
   await expect(page.getByRole("button",{name:"View conversation with Reva QA"})).toBeVisible();
+  const search=page.getByLabel("Search conversations");
+  await search.fill("(202) 555-0131");
+  await expect(page.getByRole("button",{name:"View conversation with Ananya QA"})).toBeVisible();
+  await expect(page.getByRole("button",{name:"View conversation with Reva QA"})).toHaveCount(0);
+  await search.fill("0 (90000) 00132");
+  await expect(page.getByRole("button",{name:"View conversation with Reva QA"})).toBeVisible();
+  await expect(page.getByRole("button",{name:"View conversation with Ananya QA"})).toHaveCount(0);
+  await search.clear();
   const data:Workspace=await (await page.request.get("/api/workspace")).json();
   const endpoint="/api/leads/"+data.agents[0].id;
   const payload={name:"Webhook Test",phone:"+12025550135"};

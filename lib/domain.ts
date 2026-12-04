@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { canonicalPhone } from "./phone";
 import { languages, outcomes, type Agent, type Campaign, type Contact, type Direction, type Outcome, type Profile, type Workspace } from "./types";
 import { simulatedProvider } from "./simulation";
 
@@ -14,9 +15,8 @@ export function field(value: unknown, label: string, max: number, min = 1): stri
   return value.trim();
 }
 export function phoneNumber(value: unknown): string {
-  let phone = field(value, "Phone number", 35).replace(/[\s().-]/g, "");
-  if (/^\d{10}$/.test(phone)) phone = "+91" + phone;
-  if (!/^\+[1-9]\d{7,14}$/.test(phone)) throw new ApiError("Enter a 10-digit Indian number or an international number with a country code.");
+  const phone=canonicalPhone(field(value,"Phone number",35));
+  if (!phone) throw new ApiError("Enter a 10-digit Indian number or an international number with a country code.");
   return phone;
 }
 function integer(value: unknown, label: string, min: number, max: number): number {
@@ -80,7 +80,7 @@ export function intake(state: Workspace, agentId: string, data: Record<string,un
     }
   }
   const contact=contactFor(state, data.name, data.phone);
-  if (data.variables !== undefined) contact.variables=variables;
+  if (data.variables !== undefined) contact.variables={...contact.variables,...variables};
   placeCall(state, agent, contact, "outbound", "lead");
   state.calls[0].intakeKey = key;
   state.calls[0].intakeFingerprint = fingerprint;
@@ -94,12 +94,20 @@ function settings(campaign: Campaign, data: Record<string, unknown>) {
   if (campaign.startHour >= campaign.endHour) throw new ApiError("Closing hour must be later than opening hour.");
   if (data.retryDelays !== undefined) {
     if (!Array.isArray(data.retryDelays) || data.retryDelays.length>3 || data.retryDelays.some(value=>![30,120,1440].includes(value))) throw new ApiError("Choose retry delays of 30 minutes, 2 hours, or 1 day.");
-    campaign.retryDelays=[...new Set<number>(data.retryDelays)].sort((a,b)=>a-b);
-    if (campaign.retrySchedule?.length && !campaign.retryDelays.length) {
-      campaign.completed+=campaign.retrySchedule.length;
-      campaign.retrySchedule=[];
-      if (!campaign.pending.length) campaign.status="completed";
+    const delays=[...new Set<number>(data.retryDelays)].sort((a,b)=>a-b);
+    if (campaign.retrySchedule?.length) {
+      campaign.retrySchedule=campaign.retrySchedule.flatMap(job=>{
+        const oldDelay=campaign.retryDelays?.[job.attempt-1];
+        const delay=delays[job.attempt-1];
+        if (!delay) {campaign.completed++;return [];}
+        if (delay===oldDelay) return [job];
+        const due=Date.parse(job.dueAt);
+        const previousAttempt=oldDelay && Number.isFinite(due) ? due-oldDelay*60000 : Date.now();
+        return [{...job,dueAt:new Date(previousAttempt+delay*60000).toISOString()}];
+      });
+      if (!campaign.pending.length && !campaign.retrySchedule.length) campaign.status="completed";
     }
+    campaign.retryDelays=delays;
   }
   if (data.days !== undefined) {
     if (!Array.isArray(data.days) || data.days.length < 1 || data.days.length > 7) throw new ApiError("Select at least one calling day.");
@@ -126,7 +134,7 @@ function createCampaign(state: Workspace, data: Record<string, unknown>) {
     const variables=customFields(entry.variables);
     if (!contact.dnd && !recent.has(contact.id) && !contactIds.has(contact.id)) {
       contactIds.add(contact.id);
-      if (entry.variables !== undefined) contact.variables=variables;
+      if (entry.variables !== undefined) contact.variables={...contact.variables,...variables};
       variablesById[contact.id]={...contact.variables};
     }
   }
@@ -153,8 +161,10 @@ function updateCampaign(state: Workspace, type: string, data: Record<string, unk
     if (campaign.status !== "completed") throw new ApiError("Finish the campaign before retrying unanswered calls.", 409);
     const latest = new Map<string,string>();
     for (const call of state.calls) if (call.campaignId === campaign.id && !latest.has(call.contactId)) latest.set(call.contactId, call.outcome);
-    campaign.pending = campaign.contactIds.filter(id => latest.get(id) === "no-answer" && !findItem(state.contacts, id, "Contact").dnd);
-    if (!campaign.pending.length) throw new ApiError("There are no unanswered contacts to retry.");
+    const pending = campaign.contactIds.filter(id => latest.get(id) === "no-answer" && !findItem(state.contacts, id, "Contact").dnd);
+    if (!pending.length) throw new ApiError("There are no unanswered contacts to retry.");
+    if (state.calls.length>=10000) throw new ApiError("The workspace has reached its 10,000-call limit.",409);
+    campaign.pending = pending;
     campaign.completed = campaign.contactIds.length - campaign.pending.length;
     campaign.status = "running";
     return;
@@ -167,7 +177,7 @@ function updateCampaign(state: Workspace, type: string, data: Record<string, unk
     return;
   }
   if (type !== "campaign.step") throw new ApiError("Unknown workspace action.");
-  if (campaign.status !== "running") return;
+  if (campaign.status !== "running") return false as const;
   const available=Math.min(campaign.channels,10000-state.calls.length);
   if (available<=0) {
     campaign.status="paused";
@@ -176,11 +186,12 @@ function updateCampaign(state: Workspace, type: string, data: Record<string, unk
   }
   const india = new Date(Date.now() + 19800000);
   const hour = india.getUTCHours();
-  if (hour < campaign.startHour || hour >= campaign.endHour || (campaign.days && !campaign.days.includes(india.getUTCDay())) || campaign.holidays?.includes(india.toISOString().slice(0,10))) return;
-  const agent = findItem(state.agents, campaign.agentId, "Agent");
+  if (hour < campaign.startHour || hour >= campaign.endHour || (campaign.days && !campaign.days.includes(india.getUTCDay())) || campaign.holidays?.includes(india.toISOString().slice(0,10))) return false as const;
   const now=Date.now();
   const queue=campaign.retrySchedule ?? [];
   const due=queue.filter(job=>Date.parse(job.dueAt)<=now).slice(0,available);
+  if (!campaign.pending.length && queue.length && !due.length) return false as const;
+  const agent = findItem(state.agents, campaign.agentId, "Agent");
   const taken=new Set(due.map(job=>job.contactId));
   const remaining=queue.filter(job=>!taken.has(job.contactId));
   const fresh=campaign.pending.splice(0,available-due.length).map(contactId=>({contactId,attempt:0}));
@@ -220,7 +231,7 @@ export function mutate(state: Workspace, raw: unknown) {
     if (typeof data.dnd !== "boolean") throw new ApiError("Choose a valid do-not-call preference.");
     findItem(state.contacts, data.id, "Contact").dnd = data.dnd;
   } else if (type === "campaign.create") createCampaign(state, data);
-  else if (type.startsWith("campaign.")) updateCampaign(state, type, data);
+  else if (type.startsWith("campaign.")) return updateCampaign(state, type, data);
   else if (type === "call.test") {
     const agent = findItem(state.agents, data.agentId, "Agent");
     const direction = choice(data.direction, ["inbound", "outbound"] as const, "direction");

@@ -6,12 +6,14 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { WebSocket, WebSocketServer } from "ws";
-import { languages, type Language } from "../lib/types";
+import { languages, type Language, type LiveCallReview } from "../lib/types";
+import { listVobizCallerIds } from "./carrier-numbers";
+import { readCallReview } from "./review";
 import { createSpeechProvider, type SpeechProvider } from "./speech";
 
 type Status = "queued" | "ringing" | "connected" | "completed" | "failed" | "no-answer" | "busy";
 type Turn = { speaker: "Agent" | "Contact"; text: string };
-interface JobInput { phone: string; contactName: string; agentId: string; language: Language; brief: string }
+interface JobInput { phone: string; contactName: string; agentId: string; language: Language; brief: string; callerId?: string }
 interface Row { id: string; fingerprint: string; input: string; status: Status; duration: number; transcript: string; summary: string; created: number; connected: number | null; carrier: string | null }
 interface Config { token: string; origin: string; authId: string; authToken: string; from: string; database: string; maxCalls: number; enabledLanguages?: Language[] }
 
@@ -55,13 +57,14 @@ function configFromEnv(): Config {
 }
 function parseJob(value: unknown): JobInput | null {
   const data = record(value);
-  const {phone: destination, contactName, agentId, language, brief} = data;
+  const {phone: destination, contactName, agentId, language, brief, callerId} = data;
   if (typeof destination !== "string" || !phone.test(destination) || typeof contactName !== "string" || !contactName.trim() || contactName.length > 160 ||
-      typeof agentId !== "string" || !uuid.test(agentId) || !languages.includes(language as Language) || typeof brief !== "string" || !brief.trim() || brief.length > 8000) return null;
-  return {phone:destination, contactName:contactName.trim(), agentId, language:language as Language, brief:brief.trim()};
+      typeof agentId !== "string" || !uuid.test(agentId) || !languages.includes(language as Language) || typeof brief !== "string" || !brief.trim() || brief.length > 8000 ||
+      (callerId!==undefined && (typeof callerId!=="string" || !phone.test(callerId)))) return null;
+  return {phone:destination, contactName:contactName.trim(), agentId, language:language as Language, brief:brief.trim(), callerId};
 }
 class RequestError extends Error {
-  constructor(readonly code: number, message: string) { super(message); }
+  constructor(readonly status: number, message: string, readonly reason?:string) { super(message); }
 }
 async function requestBody(req: IncomingMessage): Promise<string> {
   const chunks: Buffer[] = [];
@@ -90,10 +93,12 @@ export function createGateway(config: Config, speech: SpeechProvider, carrierFet
     status TEXT NOT NULL, duration INTEGER NOT NULL DEFAULT 0, transcript TEXT NOT NULL DEFAULT '[]',
     summary TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL, connected INTEGER, carrier TEXT
   ); CREATE INDEX IF NOT EXISTS jobs_pending ON jobs(status,created);
-  CREATE TABLE IF NOT EXISTS disconnecting(job_id TEXT PRIMARY KEY, deadline INTEGER NOT NULL)`);
+  CREATE TABLE IF NOT EXISTS disconnecting(job_id TEXT PRIMARY KEY, deadline INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS call_reviews(job_id TEXT PRIMARY KEY, review TEXT NOT NULL)`);
   const sockets = new Map<string,WebSocket>();
   const websocket = new WebSocketServer({noServer:true, maxPayload:32_768, perMessageDeflate:false});
   const getJob = (id: string) => db.prepare("SELECT * FROM jobs WHERE id=?").get(id) as Row | undefined;
+  const reviews=new Map<string,Promise<LiveCallReview>>();
   const active = (job: Row) => openStatuses.includes(job.status);
   function sign(id: string, purpose: string) {
     return createHmac("sha256",config.token).update("vobiz-gateway:v1:" + id + ":" + purpose).digest("base64url");
@@ -133,7 +138,7 @@ export function createGateway(config: Config, speech: SpeechProvider, carrierFet
       const response = await carrierFetch("https://api.vobiz.ai/api/v1/Account/"+encodeURIComponent(config.authId)+"/Call/", {
         method:"POST", redirect:"error", signal:AbortSignal.timeout(12_000),
         headers:{"Content-Type":"application/json","X-Auth-ID":config.authId,"X-Auth-Token":config.authToken},
-        body:JSON.stringify({from:config.from,to:input.phone,answer_url:callback(id,"answer"),answer_method:"POST",
+        body:JSON.stringify({from:input.callerId || config.from,to:input.phone,answer_url:callback(id,"answer"),answer_method:"POST",
           ring_url:callback(id,"ring"),ring_method:"POST",hangup_url:callback(id,"hangup"),hangup_method:"POST",ring_timeout:40,time_limit:callLimit}),
       });
       if (response.status >= 400 && response.status < 500) {finish(id,"failed","The carrier rejected the call request."); return;}
@@ -147,21 +152,60 @@ export function createGateway(config: Config, speech: SpeechProvider, carrierFet
     }
   }
   const dispatches = new Set<Promise<void>>();
-  function createJob(key: string, input: JobInput) {
+  async function callerIds() {
+    try {return await listVobizCallerIds(config.authId,config.authToken,carrierFetch);}
+    catch {throw new RequestError(503,"Vobiz numbers are temporarily unavailable.");}
+  }
+  async function reviewCall(id:string) {
+    const job=getJob(id);
+    if (!job) throw new RequestError(404,"Call not found.");
+    if (job.status!=="completed") throw new RequestError(409,"Wait for the call to complete before generating notes.");
+    const cached=db.prepare("SELECT review FROM call_reviews WHERE job_id=?").get(id)?.review;
+    if (typeof cached==="string") {
+      const review=readCallReview(JSON.parse(cached));
+      if (review) return review;
+    }
+    const turns=JSON.parse(job.transcript) as Turn[];
+    if (!turns.some(turn=>turn.speaker==="Contact")) throw new RequestError(409,"There is no caller speech to review.");
+    const existing=reviews.get(id);
+    if (existing) return existing;
+    const write=(async()=>{
+      try {
+        const review=readCallReview(await speech.review?.(turns));
+        if (!review) throw new Error();
+        db.prepare("INSERT OR REPLACE INTO call_reviews(job_id,review) VALUES (?,?)").run(id,JSON.stringify(review));
+        return review;
+      } catch {throw new RequestError(503,"Call notes could not be generated. Try again shortly.");}
+    })();
+    reviews.set(id,write);
+    try {return await write;} finally {reviews.delete(id);}
+  }
+  function verifyJob(key:string,fingerprint:string) {
+    const existing=db.prepare("SELECT id,fingerprint FROM jobs WHERE request_key=?").get(key);
+    if (!existing) return null;
+    if (existing.fingerprint!==fingerprint) throw new RequestError(409,"The request key already belongs to a different call.");
+    return String(existing.id);
+  }
+  async function createJob(key: string, input: JobInput) {
     expire();
     const encoded = JSON.stringify(input);
     const fingerprint = createHash("sha256").update(encoded).digest("hex");
+    const accepted=verifyJob(key,fingerprint);
+    if (accepted) return accepted;
+    const voiceAvailable=!config.enabledLanguages || config.enabledLanguages.includes(input.language);
+    const callerAllowed=!voiceAvailable || !input.callerId || input.callerId===config.from || (await callerIds()).includes(input.callerId);
     db.exec("BEGIN IMMEDIATE");
     let id: string;
     try {
-      const existing = db.prepare("SELECT id,fingerprint FROM jobs WHERE request_key=?").get(key);
+      const existing = verifyJob(key,fingerprint);
       if (existing) {
-        if (existing.fingerprint !== fingerprint) throw new RequestError(409,"The request key already belongs to a different call.");
         db.exec("COMMIT");
-        return String(existing.id);
+        return existing;
       }
+      if (!voiceAvailable) throw new RequestError(422,"No voice is configured for this language.","voice_unconfigured");
+      if (!callerAllowed) throw new RequestError(422,"Choose an active caller ID on your Vobiz account.","caller_id_unavailable");
       const count = db.prepare("SELECT COUNT(*) AS total FROM jobs WHERE status IN ('queued','ringing','connected') OR id IN (SELECT job_id FROM disconnecting)").get();
-      if (Number(count?.total) >= config.maxCalls) throw new RequestError(429,"All call channels are in use.");
+      if (Number(count?.total) >= config.maxCalls) throw new RequestError(429,"All call channels are in use.","channels_in_use");
       id = randomUUID();
       db.prepare("INSERT INTO jobs(id,request_key,fingerprint,input,status,created) VALUES(?,?,?,?,'queued',?)").run(id,key,fingerprint,encoded,Date.now());
       db.exec("COMMIT");
@@ -174,8 +218,12 @@ export function createGateway(config: Config, speech: SpeechProvider, carrierFet
   async function handle(req: IncomingMessage, res: ServerResponse) {
     const url = new URL(req.url || "/", "http://localhost");
     if (req.method==="GET" && url.pathname==="/health") return respond(res,200,{ok:true});
-    if (url.pathname === "/jobs" || url.pathname.startsWith("/jobs/")) {
+    if (url.pathname === "/caller-ids" || url.pathname === "/jobs" || url.pathname.startsWith("/jobs/")) {
       if (!equal(req.headers.authorization || "", "Bearer " + config.token)) throw new RequestError(401,"Unauthorized.");
+      if (req.method === "GET" && url.pathname === "/caller-ids") {
+        const numbers=await callerIds();
+        return respond(res,200,{callerIds:numbers,defaultCallerId:numbers.includes(config.from) ? config.from : undefined});
+      }
       if (req.method === "POST" && url.pathname === "/jobs") {
         const key = req.headers["idempotency-key"];
         if (typeof key !== "string" || !uuid.test(key)) throw new RequestError(400,"A UUID Idempotency-Key is required.");
@@ -183,8 +231,11 @@ export function createGateway(config: Config, speech: SpeechProvider, carrierFet
         try {data=JSON.parse(await requestBody(req));} catch(error) {if(error instanceof RequestError) throw error; throw new RequestError(400,"Invalid JSON.");}
         const input = parseJob(data);
         if (!input) throw new RequestError(422,"Invalid destination, contact, agent, language or brief.");
-        if (config.enabledLanguages && !config.enabledLanguages.includes(input.language)) throw new RequestError(422,"No voice is configured for this language.");
-        return respond(res,202,{id:createJob(key.toLowerCase(),input)});
+        return respond(res,202,{id:await createJob(key.toLowerCase(),input)});
+      }
+      const reviewRoute=/^\/jobs\/([^/]+)\/review$/.exec(url.pathname);
+      if (req.method==="POST" && reviewRoute && uuid.test(reviewRoute[1])) {
+        return respond(res,200,{review:await reviewCall(reviewRoute[1])});
       }
       const id = url.pathname.slice(6);
       if (req.method === "GET" && uuid.test(id)) {
@@ -225,7 +276,10 @@ export function createGateway(config: Config, speech: SpeechProvider, carrierFet
     respond(res,200,{received:true});
   }
   const server = createServer({requestTimeout:15_000, headersTimeout:10_000}, (req,res) => {
-    void handle(req,res).catch((error:unknown) => respond(res,error instanceof RequestError ? error.code : 500,{error:error instanceof RequestError ? error.message : "Gateway request failed."}));
+    void handle(req,res).catch((error:unknown) => {
+      if (error instanceof RequestError) return respond(res,error.status,{error:error.message,reason:error.reason});
+      respond(res,500,{error:"Gateway request failed."});
+    });
   });
   server.on("upgrade",(req,socket,head) => {
     let route: ReturnType<typeof authorizedCallback> = null;
@@ -249,7 +303,7 @@ export function createGateway(config: Config, speech: SpeechProvider, carrierFet
       clearInterval(reaper);
       for (const ws of sockets.values()) ws.terminate();
       await new Promise<void>(done => server.close(() => done()));
-      await Promise.allSettled(dispatches);
+      await Promise.allSettled([...dispatches,...reviews.values()]);
       websocket.close(); db.close();
     },
   };

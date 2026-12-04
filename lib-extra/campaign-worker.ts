@@ -17,18 +17,10 @@ process.on("SIGTERM",()=>stop.abort());
 const dbPath=process.env.TAALPOST_DB_PATH || ".taalpost/workspace.sqlite";
 
 function runCampaigns(workspace:Workspace) {
-  const now=new Date();
-  const india=new Date(now.getTime()+19_800_000);
-  const hour=india.getUTCHours();
-  const day=india.getUTCDay();
-  const date=india.toISOString().slice(0,10);
   let changed=false;
   for(const campaign of workspace.campaigns) {
-    if(campaign.status!=="running" || hour<campaign.startHour || hour>=campaign.endHour ||
-      (campaign.days && !campaign.days.includes(day)) || campaign.holidays?.includes(date) ||
-      (!campaign.pending.length && campaign.retrySchedule?.length && campaign.retrySchedule.every(retry=>retry.dueAt>now.toISOString()))) continue;
-    mutate(workspace,{type:"campaign.step",id:campaign.id});
-    changed=true;
+    if(campaign.status!=="running") continue;
+    if(mutate(workspace,{type:"campaign.step",id:campaign.id})!==false) changed=true;
   }
   if(!changed) return false as const;
 }

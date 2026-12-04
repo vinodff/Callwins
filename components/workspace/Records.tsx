@@ -1,6 +1,7 @@
 "use client";
 import { useRef, useState, type FormEvent } from "react";
 import { Plus, Search, Zap } from "lucide-react";
+import { canonicalPhone } from "../../lib/phone";
 import type { Contact } from "../../lib/types";
 import { messageOf } from "./http";
 import { Button, Empty, Heading, Modal, type PanelProps } from "./ui";
@@ -10,6 +11,14 @@ export function SearchBox({ value, onChange, placeholder }: { value: string; onC
   return <label className="bd-search"><Search size={16}/><input aria-label={placeholder} placeholder={placeholder} value={value} onChange={e => onChange(e.target.value)}/></label>;
 }
 
+export function matchesContactSearch(name: string, phone: string, query: string) {
+  const term=query.trim().toLowerCase();
+  if ((name+" "+phone).toLowerCase().includes(term)) return true;
+  if (!/^[+\d\s().-]+$/.test(term)) return false;
+  const digits=term.replace(/\D/g,"");
+  return (digits!=="" && phone.replace(/\D/g,"").includes(digits)) || canonicalPhone(term)===phone;
+}
+
 export function Contacts({ data, mutate, busy }: PanelProps) {
   const [search, setSearch] = useState("");
   const [add, setAdd] = useState(false);
@@ -17,7 +26,7 @@ export function Contacts({ data, mutate, busy }: PanelProps) {
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
   const leadAttempt = useRef({fields:"",key:""});
-  const contacts = data.contacts.filter(c => (c.name + " " + c.phone).toLowerCase().includes(search.trim().toLowerCase()));
+  const contacts = data.contacts.filter(c => matchesContactSearch(c.name,c.phone,search));
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); const form = new FormData(event.currentTarget);
     if (await mutate({type:"contact.add", name:String(form.get("name")), phone:String(form.get("phone"))}, "Contact saved.")) setAdd(false);

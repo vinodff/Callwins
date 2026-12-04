@@ -1,13 +1,15 @@
 "use client";
 import { Cable, PhoneIncoming, Radio } from "lucide-react";
+import type { ReactNode } from "react";
 import { Button, Heading, InlineLink, timeStamp, type PanelProps } from "@/components/workspace/ui";
 import { destinations } from "@/lib-extra/sandbox-options";
 import { useSandbox } from "./useSandbox";
 import "./extra.css";
 
-export function Connections({data,mutate,busy:workspaceBusy}:PanelProps) {
+export function Connections({data,mutate,busy:workspaceBusy,phoneNumbers}:PanelProps & {phoneNumbers?:ReactNode}) {
   const {state,error,feedback,busy,load,save}=useSandbox();
-  return <><Heading title="Integrations" detail="Assign a test number and rehearse the handoff after a conversation."/>
+  return <><Heading title="Integrations" detail={phoneNumbers ? "Manage live call numbers and preview your integrations." : "Assign a test number and rehearse the handoff after a conversation."}/>
+    {phoneNumbers}
     <div className="tx-status">
       {error && <p role="alert">{error} <button className="bd-textlink" onClick={()=>void load()}>Reload details</button></p>}
       {feedback && <p role="status">{feedback}</p>}

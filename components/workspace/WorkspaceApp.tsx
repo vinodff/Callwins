@@ -10,6 +10,7 @@ import { Contacts } from "./Records";
 import { Calls } from "./Calls";
 import { Settings } from "./Settings";
 import { Leads } from "./Leads";
+import { PhoneNumbers } from "./Numbers";
 import { Connections } from "../workspace-extra/Connections";
 import { Usage } from "../workspace-extra/Usage";
 import { Overview } from "./Overview";
@@ -18,6 +19,8 @@ import { Brand } from "./Brand";
 import type { LiveAccess } from "./LiveCalls";
 import { sectionHref, type Section } from "./navigation";
 import { Feedback } from "./ui";
+
+const noLiveAccess:LiveAccess = {enabled:false,canManageRecipients:false,numbers:[]};
 
 const nav = [
   { id: "overview", label: "Overview", icon: LayoutDashboard },
@@ -34,14 +37,17 @@ const nav = [
 export function WorkspaceApp({ section, campaignWorker }: { section: Section; campaignWorker:boolean }) {
   const router = useRouter();
   const [data, setData] = useState<Workspace | null>(null);
-  const [live,setLive]=useState<LiveAccess>({enabled:false,numbers:[]});
+  const [live,setLive]=useState<LiveAccess>(noLiveAccess);
   const identity=data?.profile.id;
   useEffect(()=>{
     if (!identity) return;
     let active=true;
-    void api<LiveAccess>("/api/live?capabilities=1").then(result=>{if(active)setLive({enabled:result.enabled,numbers:result.numbers});}).catch(()=>{if(active)setLive({enabled:false,numbers:[]});});
+    void api<LiveAccess>("/api/live?capabilities=1").then(result=>{if(active)setLive(result);}).catch(()=>{if(active)setLive(noLiveAccess);});
     return ()=>{active=false;};
   },[identity]);
+  const updateRecipients=useCallback((numbers:string[])=>{
+    setLive(previous=>({...previous,numbers,enabled:previous.canManageRecipients && numbers.length>0}));
+  },[]);
   const [failure, setFailure] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -154,7 +160,7 @@ export function WorkspaceApp({ section, campaignWorker }: { section: Section; ca
         {error && <div className="bd-alert" role="alert"><CircleAlert size={16}/>{error}<button type="button" aria-label="Dismiss error" className="bd-icon" onClick={() => setError("")}><X size={15}/></button></div>}
         {tickError && <div className="bd-alert" role="alert">{tickError}<button onClick={() => setTickError("")} className="bd-textlink">Retry processing</button></div>}
         {failure ? <div className="bd-empty"><h2>Workspace unavailable</h2><p role="alert">{failure}</p><button className="bd-btn bd-primary" onClick={() => void load()}>Try again</button></div> : !props ? <div className="bd-loading" role="status"><Activity size={24}/> Loading your workspace…</div> :
-          section === "overview" ? <Overview {...props}/> : section === "agents" ? <Agents {...props} live={live}/> : section === "leads" ? <Leads {...props}/> : section === "campaigns" ? <Campaigns {...props} campaignWorker={campaignWorker}/> : section === "contacts" ? <Contacts {...props}/> : section === "calls" ? <Calls {...props} liveEnabled={live.enabled}/> : section === "usage" ? <Usage {...props}/> : section === "connections" ? <Connections {...props}/> : <Settings {...props}/>}
+          section === "overview" ? <Overview {...props}/> : section === "agents" ? <Agents {...props} live={live} onNumbersChange={updateRecipients}/> : section === "leads" ? <Leads {...props}/> : section === "campaigns" ? <Campaigns {...props} campaignWorker={campaignWorker}/> : section === "contacts" ? <Contacts {...props}/> : section === "calls" ? <Calls {...props} liveEnabled={live.enabled || live.canManageRecipients}/> : section === "usage" ? <Usage {...props}/> : section === "connections" ? <Connections {...props} phoneNumbers={live.canManageRecipients ? <PhoneNumbers numbers={live.numbers} onNumbersChange={updateRecipients}/> : undefined}/> : <Settings {...props}/>}
       </div>
       {notice && <div className="bd-toast" role="status"><Check size={17}/>{notice}</div>}
     </main>

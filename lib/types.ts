@@ -8,6 +8,7 @@ export interface Agent { id: string; name: string; language: Language; voice: st
 export interface Contact { id: string; name: string; phone: string; createdAt: string; dnd: boolean; variables?: Record<string,string> }
 export const carrierStatuses = ["queued","ringing","connected","completed","failed","no-answer","busy"] as const;
 export type CarrierStatus = typeof carrierStatuses[number];
+export interface LiveCallReview { summary:string; nextStep:string; outcome:"interested" | "callback" | "declined" | "unclear" }
 export interface LiveCall {
   id: string;
   agentId: string;
@@ -16,17 +17,19 @@ export interface LiveCall {
   brief: string;
   name: string;
   phone: string;
+  callerId?: string;
   createdAt: string;
   status: "submitting" | "unconfirmed" | CarrierStatus;
   duration: number;
   transcript: {speaker:"Agent" | "Contact"; text:string}[];
   summary?: string;
+  review?: LiveCallReview;
   dispatchAttempt: string;
   dispatchLeaseUntil: number;
   gatewayId?: string;
   gatewayProof?: string;
 }
-export type LiveCallView = Pick<LiveCall, "id" | "agentId" | "agentName" | "language" | "name" | "phone" | "createdAt" | "status" | "duration" | "transcript" | "summary"> & {
+export type LiveCallView = Pick<LiveCall, "id" | "agentId" | "agentName" | "language" | "name" | "phone" | "callerId" | "createdAt" | "status" | "duration" | "transcript" | "summary" | "review"> & {
   hasReceipt:boolean;
   retryAt:number;
 };
@@ -56,6 +59,7 @@ export interface Campaign {
 export interface Workspace {
   profile: Profile; agents: Agent[]; contacts: Contact[]; calls: Call[]; campaigns: Campaign[]; leadSecret: string;
   liveCalls?: LiveCall[];
+  liveRecipients?: {numbers:string[]; proof:string};
 }
 export interface ContactInput { name: string; phone: string; variables?:Record<string,string> }
 export type Command =

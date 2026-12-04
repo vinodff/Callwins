@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, createHmac } from "node:crypto";
 import { test } from "node:test";
+import { parseRows } from "../components/workspace/csv";
 import { emptyWorkspace, intake, mutate, phoneNumber, seedDemo } from "../lib/domain";
 import { queueCarrierCall } from "../lib/telephony-gateway";
 import { languages } from "../lib/types";
@@ -12,8 +13,21 @@ function sample() {
 }
 test("phone input canonicalizes Indian and international numbers", () => {
   assert.equal(phoneNumber("(98765) 43210"),"+919876543210");
+  assert.equal(phoneNumber("91 98765 43210"),"+919876543210");
+  assert.equal(phoneNumber("0 (98765) 43210"),"+919876543210");
+  assert.equal(phoneNumber("0091 98765 43210"),"+919876543210");
   assert.equal(phoneNumber("+1 212 555 0100"),"+12125550100");
   for (const value of ["","123","91+124455","12foo34",null,{},true]) assert.throws(()=>phoneNumber(value));
+});
+test("campaign CSV parsing preserves tab-separated columns and rejects malformed quotes", () => {
+  assert.deepEqual(parseRows('\uFEFF\r\n\tname\tphone\t\r\n\t"Asha ""A"" Rao"\t+919876543210\t'), [
+    ["","name","phone",""],["",'Asha "A" Rao',"+919876543210",""],
+  ]);
+  assert.deepEqual(parseRows('name,phone,"local\tarea"\n"Rao, Asha",+919876543210,"New\nTown"'), [
+    ["name","phone","local\tarea"],["Rao, Asha","+919876543210","New\nTown"],
+  ]);
+  assert.throws(()=>parseRows('name,phone\nAsha,98765"43210"'),/line 2/);
+  assert.throws(()=>parseRows('name,phone\n"Asha"Rao,+919876543210'),/line 2/);
 });
 test("agent CRUD, valid languages, settings and profile update", () => {
   const w=sample(), agent=w.agents[0];
@@ -56,6 +70,19 @@ test("lead intake deduplicates explicit retries and rotates secret", () => {
   assert.throws(()=>intake(w,agent.id,{...data,name:"Another"},"batch-42"));
   assert.equal(w.calls.length,1); assert.equal(w.contacts.length,1);
   const secret=w.leadSecret; mutate(w,{type:"integration.rotate"}); assert.notEqual(w.leadSecret,secret);
+});
+test("a later lead retains custom contact fields when it supplies a source or a different field", () => {
+  const w=sample(), agent=w.agents[0], contact={name:"Ira",phone:"9000000003"};
+  mutate(w,{...agent,type:"agent.save",brief:"Call about {area} and {project} from {source}."});
+  intake(w,agent.id,{...contact,variables:{area:"Kondapur",project:"Lake View"}});
+  const call=intake(w,agent.id,{...contact,variables:{source:"Saved contact",project:"West View"}});
+  assert.equal(call.brief,"Call about Kondapur and West View from Saved contact.");
+  assert.equal(call.leadSource,"Saved contact");
+  assert.deepEqual(w.contacts[0].variables,{area:"Kondapur",project:"West View",source:"Saved contact"});
+  mutate(w,{type:"campaign.create",agentId:agent.id,name:"Existing contacts",contacts:[{...contact,variables:{project:"East View"}}]});
+  const campaign=w.campaigns[0];
+  assert.equal(campaign.variables?.[w.contacts[0].id].area,"Kondapur");
+  assert.equal(campaign.variables?.[w.contacts[0].id].project,"East View");
 });
 test("campaigns deduplicate contacts, filter recent and do-not-call, pause, step and retry", () => {
   const w=sample(), agentId=w.agents[0].id;
@@ -140,4 +167,19 @@ test("campaigns pause at workspace capacity with pending contacts preserved",()=
   const c=w.campaigns[0];
   mutate(w,{type:"campaign.start",id:c.id});mutate(w,{type:"campaign.step",id:c.id});mutate(w,{type:"campaign.step",id:c.id});
   assert.equal(w.calls.length,10000);assert.equal(c.pending.length,1);assert.equal(c.status,"paused");assert.match(c.pauseReason || "",/limit/);
+});
+test("editing retries recalculates queued times and closes a campaign when none remain",()=>{
+  const w=sample(), agentId=w.agents[0].id;
+  mutate(w,{type:"campaign.create",name:"Reschedule calls",agentId,contacts:[{name:"Ira",phone:"9000000060"}],retryDelays:[30,120]});
+  const c=w.campaigns[0], action=(type:string,fields:Record<string,unknown>={})=>mutate(w,{type:"campaign."+type,id:c.id,...fields});
+  action("start");
+  const attemptAt=Date.now();
+  c.retrySchedule=[{contactId:c.pending.shift()!,attempt:1,dueAt:new Date(attemptAt+30*60000).toISOString()}];
+  assert.equal(action("step"),false);
+  action("edit",{retryDelays:[120]});
+  assert.equal(Date.parse(c.retrySchedule[0].dueAt),attemptAt+120*60000);
+  action("edit",{retryDelays:[]});
+  assert.deepEqual(c.retrySchedule,[]);
+  assert.equal(c.status,"completed");
+  assert.equal(c.completed,1);
 });

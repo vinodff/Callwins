@@ -14,16 +14,33 @@ const token="test-only-credential-for-local-http-fixtures";
 const carrierId=randomUUID();
 const input={phone:"+12025550122",contactName:"Demo contact",agentId:randomUUID(),language:"Hindi",brief:"Ask whether they would like to book an appointment."};
 const config={token,origin:"https://gateway.example.test",from:"+12025550121",authId:"test-id",authToken:"test-token",maxCalls:1};
-interface CarrierRequest { answer_url:string; ring_url:string; hangup_url:string; to:string }
-async function start(database=":memory:", uncertain=false) {
+interface CarrierRequest { answer_url:string; ring_url:string; hangup_url:string; to:string; from:string }
+const secondCaller="+919000000012";
+const review={summary:"The contact asked for the appointment time.",nextStep:"Confirm a time.",outcome:"callback" as const};
+async function start(database=":memory:", uncertain=false, inventory?:()=>Response | Promise<Response>) {
   const carrier:CarrierRequest[]=[];
-  const fixture:{callbacks?:RecognitionCallbacks;buffers:Buffer[];closed:boolean;prompts:string[]}={buffers:[],closed:false,prompts:[]};
+  const fixture:{callbacks?:RecognitionCallbacks;buffers:Buffer[];closed:boolean;prompts:string[];reviews:number}={buffers:[],closed:false,prompts:[],reviews:0};
   const speech: SpeechProvider={
     openRecognition(_language,callbacks) {fixture.callbacks=callbacks; return {write:audio=>fixture.buffers.push(audio),close:()=>{fixture.closed=true;}};},
     async reply({history}) {fixture.prompts.push(history[history.length-1].content); return "Fixture response";},
     async *synthesize() {yield Buffer.alloc(640,255);},
+    async review(turns) {
+      fixture.reviews++;
+      assert.equal(turns.at(-1)?.text,"Please send me the time.");
+      return review;
+    },
   };
   const gateway=createGateway({...config,database,enabledLanguages:["Hindi"]},speech,async (url,options)=>{
+    const address=new URL(String(url));
+    if (address.pathname.endsWith("/numbers")) {
+      assert.equal(address.searchParams.get("include_subaccounts"),"false");
+      assert.equal(new Headers(options?.headers).get("X-Auth-Token"),"test-token");
+      if (inventory) return inventory();
+      const first=address.searchParams.get("page")==="1";
+      return Response.json({page:first?1:2,per_page:1,total:2,items:[first
+        ? {phone_number:"+919000000011",status:"active",capabilities:{voice:true},outbound_enabled:false}
+        : {phone_number:secondCaller.slice(1),status:"active",capabilities:{voice:true}}]});
+    }
     assert.equal(String(url),"https://api.vobiz.ai/api/v1/Account/test-id/Call/");
     assert.equal(new Headers(options?.headers).get("X-Auth-Token"),"test-token");
     carrier.push(JSON.parse(String(options?.body)));
@@ -69,6 +86,50 @@ test("live gateway authenticates and validates before reserving a call",async ()
     assert.equal((await g.webhook(g.carrier[0].answer_url.replace(/cap=.*/,"cap=invalid"))).status,404);
     await g.webhook(g.carrier[0].ring_url);
     assert.equal((await g.webhook(g.carrier[0].ring_url,{CallUUID:randomUUID()})).status,403);
+  } finally {await g.gateway.close();}
+});
+test("an overlapping request returns the accepted receipt despite a changed number list",async ()=>{
+  const firstLookup=Promise.withResolvers<void>();
+  const staleLookup=Promise.withResolvers<Response>();
+  let inventoryRequests=0;
+  const g=await start(":memory:",false,()=>{
+    if (++inventoryRequests===1) {
+      firstLookup.resolve();
+      return staleLookup.promise;
+    }
+    return Response.json({items:[{e164:secondCaller,status:"active",capabilities:{voice:true}}]});
+  });
+  try {
+    const key=randomUUID();
+    const payload={...input,callerId:secondCaller};
+    const staleRequest=g.submit(key,payload);
+    await firstLookup.promise;
+    const accepted=await g.submit(key,payload);
+    assert.equal(accepted.status,202);
+    staleLookup.resolve(Response.json({items:[]}));
+    const second=await staleRequest;
+    assert.equal(second.status,202);
+    assert.deepEqual(await second.json(),await accepted.json());
+    assert.equal(g.carrier.length,1);
+  } finally {staleLookup.resolve(Response.json({items:[]}));await g.gateway.close();}
+});
+test("caller IDs come from owned active voice numbers and are checked before dialing",async () => {
+  const g=await start();
+  try {
+    assert.equal((await fetch(g.base+"/caller-ids")).status,401);
+    const list=await fetch(g.base+"/caller-ids",{headers:{Authorization:"Bearer "+token}});
+    assert.equal(list.status,200);
+    assert.deepEqual(await list.json(),{callerIds:[secondCaller]});
+    assert.equal((await g.submit(randomUUID(),{...input,callerId:"+919000000011"})).status,422);
+    assert.equal(g.carrier.length,0);
+    const key=randomUUID();
+    const payload={...input,callerId:secondCaller};
+    const [first,retry]=await Promise.all([g.submit(key,payload),g.submit(key,payload)]);
+    assert.equal(first.status,202);
+    assert.deepEqual(await first.json(),await retry.json());
+    assert.equal(g.carrier.length,1);
+    assert.equal(g.carrier[0].from,secondCaller);
+    assert.equal((await g.submit(key,{...input,callerId:config.from})).status,409);
   } finally {await g.gateway.close();}
 });
 test("ambiguous carrier acceptance retains idempotency across gateway restarts",async () => {
@@ -140,6 +201,12 @@ test("carrier callbacks and bidirectional 8 kHz audio preserve the confirmed tra
     const result=await g.get(id);
     assert.equal(result.status,"completed");assert.equal(result.duration,24);
     assert.deepEqual(result.transcript.map(t=>t.speaker),["Agent","Contact"]);
+    const endpoint=g.base+`/jobs/${id}/review`;
+    assert.equal((await fetch(endpoint,{method:"POST"})).status,401);
+    const options={method:"POST",headers:{Authorization:"Bearer "+token}};
+    const notes=await Promise.all([fetch(endpoint,options),fetch(endpoint,options)]);
+    for (const note of notes) {assert.equal(note.status,200);assert.deepEqual(await note.json(),{review});}
+    assert.equal(g.fixture.reviews,1);
     await g.webhook(call.ring_url);
     assert.equal((await g.get(id)).status,"completed");
     assert.match(await (await g.webhook(call.answer_url)).text(),/<Response><Hangup\/><\/Response>/);

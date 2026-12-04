@@ -17,7 +17,9 @@ export async function POST(req:NextRequest,context:{params:Promise<{agentId:stri
     let call:Call | undefined;
     const update = (state:Workspace) => {
       if (!timingSafeEqual(Buffer.from(secret),Buffer.from(state.leadSecret))) throw new ApiError("Invalid intake credentials.",401);
+      const existingCount = state.calls.length;
       call = intake(state,agentId,data,key);
+      if (state.calls.length === existingCount) return false as const;
     };
     if (remoteMode()) await remoteLead(secret,update);
     else {
