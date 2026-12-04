@@ -6,7 +6,8 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { WebSocket, WebSocketServer } from "ws";
-import { languages, type Language, type LiveCallReview } from "../lib/types";
+import { languages, type Language, type LiveCallReview, type LiveCarrierCharge } from "../lib/types";
+import { fetchVobizCharge, readCarrierCharge } from "./carrier-charge";
 import { listVobizCallerIds } from "./carrier-numbers";
 import { readCallReview } from "./review";
 import { createSpeechProvider, type SpeechProvider } from "./speech";
@@ -94,12 +95,30 @@ export function createGateway(config: Config, speech: SpeechProvider, carrierFet
     summary TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL, connected INTEGER, carrier TEXT
   ); CREATE INDEX IF NOT EXISTS jobs_pending ON jobs(status,created);
   CREATE TABLE IF NOT EXISTS disconnecting(job_id TEXT PRIMARY KEY, deadline INTEGER NOT NULL);
-  CREATE TABLE IF NOT EXISTS call_reviews(job_id TEXT PRIMARY KEY, review TEXT NOT NULL)`);
+  CREATE TABLE IF NOT EXISTS call_reviews(job_id TEXT PRIMARY KEY, review TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS carrier_charges(job_id TEXT PRIMARY KEY, charge TEXT NOT NULL)`);
   const sockets = new Map<string,WebSocket>();
   const websocket = new WebSocketServer({noServer:true, maxPayload:32_768, perMessageDeflate:false});
   const getJob = (id: string) => db.prepare("SELECT * FROM jobs WHERE id=?").get(id) as Row | undefined;
   const reviews=new Map<string,Promise<LiveCallReview>>();
+  const chargeLookups=new Map<string,Promise<LiveCarrierCharge | undefined>>();
   const active = (job: Row) => openStatuses.includes(job.status);
+  async function chargeFor(job:Row) {
+    if (active(job) || !job.carrier || !uuid.test(job.carrier)) return;
+    const saved=db.prepare("SELECT charge FROM carrier_charges WHERE job_id=?").get(job.id)?.charge;
+    if (typeof saved==="string") return readCarrierCharge(JSON.parse(saved));
+    const pending=chargeLookups.get(job.id);
+    if (pending) return pending;
+    const lookup=(async()=>{
+      try {
+        const charge=await fetchVobizCharge(config.authId,config.authToken,job.carrier!,carrierFetch);
+        if (charge) db.prepare("INSERT OR REPLACE INTO carrier_charges(job_id,charge) VALUES (?,?)").run(job.id,JSON.stringify(charge));
+        return charge;
+      } catch {return undefined;}
+    })();
+    chargeLookups.set(job.id,lookup);
+    try {return await lookup;} finally {chargeLookups.delete(job.id);}
+  }
   function sign(id: string, purpose: string) {
     return createHmac("sha256",config.token).update("vobiz-gateway:v1:" + id + ":" + purpose).digest("base64url");
   }
@@ -242,7 +261,7 @@ export function createGateway(config: Config, speech: SpeechProvider, carrierFet
         expire();
         const job = getJob(id);
         if (!job) throw new RequestError(404,"Call not found.");
-        return respond(res,200,{id,status:job.status,duration:job.status==="connected" && job.connected ? Math.floor((Date.now()-job.connected)/1000) : job.duration,transcript:JSON.parse(job.transcript),summary:job.summary || undefined});
+        return respond(res,200,{id,status:job.status,duration:job.status==="connected" && job.connected ? Math.floor((Date.now()-job.connected)/1000) : job.duration,transcript:JSON.parse(job.transcript),summary:job.summary || undefined,carrierCharge:await chargeFor(job)});
       }
     }
     const route = authorizedCallback(url);
@@ -303,7 +322,7 @@ export function createGateway(config: Config, speech: SpeechProvider, carrierFet
       clearInterval(reaper);
       for (const ws of sockets.values()) ws.terminate();
       await new Promise<void>(done => server.close(() => done()));
-      await Promise.allSettled([...dispatches,...reviews.values()]);
+      await Promise.allSettled([...dispatches,...reviews.values(),...chargeLookups.values()]);
       websocket.close(); db.close();
     },
   };

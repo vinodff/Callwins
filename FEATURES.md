@@ -19,7 +19,7 @@ The inventory follows Outpero's public product and pricing descriptions. Its sig
 | 13 | P0 | Inbound and outbound conversations with transcripts and call history | Live outbound test pilot. Inbound simulation. | [Vobiz, Sarvam and Cartesia setup](LIVE-CALLS.md). Live inbound routing pending. |
 | 14 | P1 | Calendar, CRM, WhatsApp, transfer and signed webhook events | Simulated action previews. | Production credentials and delivery workflows pending. |
 | 15 | P0 | Test recipients, business caller IDs and channel capacity | Approved operators manage recipients and select active Vobiz caller IDs. | Vobiz manages number provisioning and calling channels. |
-| 16 | P1 | Usage and wallet | Simulated credits and rate calculator. | Live metering and payment processing pending. |
+| 16 | P1 | Usage and wallet | Live usage by date, status and agent. Settled Vobiz call charges show with reporting coverage. | AI provider costs and wallet payments are outside the live report. |
 | 17 | P1 | Live call summaries and next steps | On-demand Sarvam notes with transcript and follow-up suggestion. | Call recordings and custom extraction fields pending. |
 | 18 | P2 | Carrier compliance and dispatch recovery | Approved test destinations and same-request retry for an uncertain receipt. | Production carrier route and registration. |
 

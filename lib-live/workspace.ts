@@ -1,7 +1,8 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { ApiError, field, phoneNumber, record } from "../lib/domain";
 import { queueCarrierCall } from "../lib/telephony-gateway";
-import { carrierStatuses, type CarrierStatus, type LiveCall, type LiveCallView, type Profile, type Workspace } from "../lib/types";
+import { carrierStatuses, type CarrierStatus, type LiveCall, type LiveCallView, type LiveCarrierCharge, type Profile, type Workspace } from "../lib/types";
+import { readCarrierCharge } from "./carrier-charge";
 import { ensureContactAllowsCalls, readRecipients, type WorkspaceChange } from "./recipients";
 import { readCallReview } from "./review";
 
@@ -52,10 +53,21 @@ function gatewayKey(owner:string, id:string) {
   const hex=digest.subarray(0,16).toString("hex");
   return [hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join("-");
 }
-export function presentLiveCall(c:LiveCall):LiveCallView {
+export function presentLiveCall(c:LiveCall,owner?:string):LiveCallView {
   const {id,agentId,agentName,language,name,phone,callerId,createdAt,status,duration,transcript,summary}=c;
   return {id,agentId,agentName,language,name,phone,callerId,createdAt,status,duration,transcript,summary,
-    review:readCallReview(c.review) ?? undefined,hasReceipt:!!c.gatewayId,retryAt:c.dispatchLeaseUntil};
+    review:readCallReview(c.review) ?? undefined,carrierCharge:owner ? readVerifiedCarrierCharge(owner,c) : undefined,
+    hasReceipt:!!c.gatewayId,retryAt:c.dispatchLeaseUntil};
+}
+function chargeProof(key:string,owner:string,call:LiveCall,charge:LiveCarrierCharge) {
+  return createHmac("sha256",key).update(JSON.stringify(["live-call-charge-v1",owner,call.id,call.gatewayId,call.createdAt,charge.currency,charge.amountMinor,charge.billableSeconds])).digest("hex");
+}
+export function readVerifiedCarrierCharge(owner:string,call:LiveCall) {
+  const charge=readCarrierCharge(call.carrierCharge);
+  const key=process.env.TAALPOST_LIVE_RECORD_KEY || process.env.TAALPOST_TELEPHONY_TOKEN;
+  const saved=call.carrierChargeProof;
+  if (!charge || !key || !call.gatewayId || typeof saved!=="string" || !/^[0-9a-f]{64}$/.test(saved)) return;
+  if (timingSafeEqual(Buffer.from(saved,"hex"),Buffer.from(chargeProof(key,owner,call,charge),"hex"))) return charge;
 }
 function receiptProof(owner:string,id:string,gatewayId:string,legacy=false) {
   // Workspace owners can edit their Supabase JSON directly. Bind receipts to authenticated
@@ -150,7 +162,8 @@ function parseReport(input:unknown,expected:string) {
     if ((line.speaker!=="Agent" && line.speaker!=="Contact") || typeof line.text!=="string" || line.text.length>12000) throw new ApiError("The carrier returned an invalid transcript.",502);
     return {speaker:line.speaker as "Agent"|"Contact",text:line.text};
   });
-  return {status:r.status as CarrierStatus, duration:Math.round(r.duration), transcript, summary:typeof r.summary==="string" ? r.summary.slice(0,12000) : undefined};
+  return {status:r.status as CarrierStatus, duration:Math.round(r.duration), transcript, summary:typeof r.summary==="string" ? r.summary.slice(0,12000) : undefined,
+    carrierCharge:readCarrierCharge(r.carrierCharge)};
 }
 export async function refreshLiveCall(user:LiveOperator, input:Record<string,unknown>, read:()=>Promise<Workspace>, update:WorkspaceChange, send:typeof fetch=fetch) {
   requireOperator(user);
@@ -175,6 +188,11 @@ export async function refreshLiveCall(user:LiveOperator, input:Record<string,unk
     }
     row.status=report.status;
     row.duration=Math.max(row.duration,report.duration);
+    if (report.carrierCharge && terminal(report.status)) {
+      const key=process.env.TAALPOST_LIVE_RECORD_KEY || process.env.TAALPOST_TELEPHONY_TOKEN!;
+      row.carrierCharge=report.carrierCharge;
+      row.carrierChargeProof=chargeProof(key,user.id,row,report.carrierCharge);
+    }
     if (report.transcript.length>=row.transcript.length) row.transcript=report.transcript;
     if (report.summary!==undefined) row.summary=report.summary;
   });

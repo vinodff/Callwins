@@ -161,6 +161,7 @@ export function LiveHistory({enabled,calls,visibleCalls,setCalls}:{enabled:boole
     {call && <Modal title="Live call details" close={close}><div className="bd-detail">
       <div className="bd-between"><h3>{call.name}</h3><span className="bd-pill" role="status">{liveStatusLabel[call.status]}</span></div><p>{call.phone} · {timeStamp(call.createdAt)}</p>
       <dl className="bd-facts">{Object.entries({Agent:call.agentName,Language:call.language,Duration:duration(call.duration),Direction:"Outbound",...(call.callerId ? {"Caller ID":call.callerId} : {})}).map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
+      {call.carrierCharge && <p className="bd-form-note"><b>Vobiz charge</b> {new Intl.NumberFormat("en-IN",{style:"currency",currency:call.carrierCharge.currency}).format(call.carrierCharge.amountMinor/100)} for {call.carrierCharge.billableSeconds} billed seconds.</p>}
       {call.summary && <><h4>Carrier summary</h4><p>{call.summary}</p></>}
       {call.review ? <><h4>AI call notes</h4><p>{call.review.summary}</p>{call.review.nextStep && <p><b>Next step</b> {call.review.nextStep}</p>}</> : enabled && call.hasReceipt && call.status==="completed" && call.transcript.some(line=>line.speaker==="Contact") && <div>
         <Button secondary busy={busy || autoRefreshing} onClick={()=>void action("review")}>Generate AI call notes</Button>

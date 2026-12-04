@@ -8,7 +8,7 @@ import { emptyWorkspace, mutate } from "../lib/domain";
 import type { Workspace } from "../lib/types";
 import { createGateway } from "../lib-live/gateway";
 import type { RecognitionCallbacks, SpeechProvider } from "../lib-live/speech";
-import { refreshLiveCall, reviewLiveCall, submitLiveCall } from "../lib-live/workspace";
+import { readVerifiedCarrierCharge, refreshLiveCall, reviewLiveCall, submitLiveCall } from "../lib-live/workspace";
 
 test("a workspace call reaches the real gateway, exchanges audio and saves reviewed notes", {timeout:20000}, async t=>{
   const destination="+919000000137", origin="https://gateway.example.invalid";
@@ -50,10 +50,14 @@ test("a workspace call reaches the real gateway, exchanges audio and saves revie
     async *synthesize() {yield Buffer.alloc(160,0xff);},
   };
   const callId=randomUUID();
-  let dispatchCount=0;let carrierRequest:{answer_url:string;hangup_url:string}|undefined;
+  let dispatchCount=0, chargeLookups=0;let carrierRequest:{answer_url:string;hangup_url:string}|undefined;
   const gateway=createGateway({token,origin,authId:"test-auth",authToken:"test-carrier",from:"+919000000138",database:":memory:",maxCalls:1},speech,async(url,init)=>{
-    assert.equal(String(url),"https://api.vobiz.ai/api/v1/Account/test-auth/Call/");
     assert.equal(new Headers(init?.headers).get("X-Auth-Token"),"test-carrier");
+    if (String(url).endsWith("/cdr/"+callId)) {
+      chargeLookups++;
+      return Response.json({data:{billing_status:chargeLookups===1 ? "pending" : "completed",cost:0.38,total_cost:0.44,billsec:14,currency:"INR"}});
+    }
+    assert.equal(String(url),"https://api.vobiz.ai/api/v1/Account/test-auth/Call/");
     const data=JSON.parse(String(init?.body));assert.equal(data.to,destination);assert.equal(data.answer_method,"POST");
     carrierRequest=data;dispatchCount++;
     return Response.json({request_uuid:callId});
@@ -110,6 +114,13 @@ test("a workspace call reaches the real gateway, exchanges audio and saves revie
   assert.equal(hangup.status,200);
   const report=await refreshLiveCall(user,{id:job.id},async()=>state,update,appToGateway);
   assert.equal(report.status,"completed");assert.equal(report.duration,14);
+  assert.equal(readVerifiedCarrierCharge(user.id,report),undefined);
+  const billed=await refreshLiveCall(user,{id:job.id},async()=>state,update,appToGateway);
+  assert.deepEqual(readVerifiedCarrierCharge(user.id,billed),{currency:"INR",amountMinor:44,billableSeconds:14});
+  assert.equal(readVerifiedCarrierCharge("other-owner",billed),undefined);
+  assert.equal(readVerifiedCarrierCharge(user.id,{...billed,carrierCharge:{...billed.carrierCharge!,amountMinor:45}}),undefined);
+  await refreshLiveCall(user,{id:job.id},async()=>state,update,appToGateway);
+  assert.equal(chargeLookups,2);
   assert.deepEqual(report.transcript.map(turn=>turn.speaker),["Agent","Contact","Agent"]);
   assert.equal(report.transcript[2].text,"Would tomorrow work?");
   const review=()=>reviewLiveCall(user,{id:job.id},async()=>state,update,appToGateway);

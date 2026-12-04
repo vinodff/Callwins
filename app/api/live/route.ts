@@ -12,16 +12,16 @@ export function GET(req:NextRequest) {
     const capabilitiesOnly=req.nextUrl.searchParams.get("capabilities")==="1";
     const state=!capabilitiesOnly || canManageLiveRecipients(actor) ? await read() : undefined;
     const capabilities=liveCapabilities(actor,state);
-    return json(capabilitiesOnly ? capabilities : {...capabilities,calls:(state?.liveCalls ?? []).map(presentLiveCall)});
+    return json(capabilitiesOnly ? capabilities : {...capabilities,calls:(state?.liveCalls ?? []).map(call=>presentLiveCall(call,actor.id))});
   });
 }
 
 export function POST(req:NextRequest) {
   return withLiveWorkspace(req,async ({actor,read,update})=>{
     const input=await body(req);
-    if (input.action==="refresh") return json({call:presentLiveCall(await refreshLiveCall(actor,input,read,update))});
-    if (input.action==="review") return json({call:presentLiveCall(await reviewLiveCall(actor,input,read,update))});
-    if (input.action==="queue" || input.action==="retry") return json({call:presentLiveCall(await submitLiveCall(actor,input,update))},202);
+    if (input.action==="refresh") return json({call:presentLiveCall(await refreshLiveCall(actor,input,read,update),actor.id)});
+    if (input.action==="review") return json({call:presentLiveCall(await reviewLiveCall(actor,input,read,update),actor.id)});
+    if (input.action==="queue" || input.action==="retry") return json({call:presentLiveCall(await submitLiveCall(actor,input,update),actor.id)},202);
     throw new ApiError("Unknown live call operation.");
   });
 }

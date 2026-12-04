@@ -11,5 +11,28 @@
 .tx-actions { display:flex; flex-wrap:wrap; gap:8px; }
 .tx-status > p { margin:0 0 12px; padding:12px; border-radius:8px; background:#efe8f8; }
 .tx-status [role=alert] { color:#8c2742; }
+.tx-live-report { margin-bottom:28px; }
+.tx-report-header { display:flex; justify-content:space-between; flex-wrap:wrap; gap:12px 20px; }
+.tx-report-header h2,.tx-preview-heading h2,.tx-report-block h3 { margin:0 0 6px; }
+.tx-report-header p,.tx-preview-heading p,.tx-report-block p { margin:0 0 10px; }
+.tx-report-controls { display:flex; align-items:flex-end; flex-wrap:wrap; gap:8px; }
+.tx-report-controls label { display:grid; gap:4px; font-weight:650; font-size:.84rem; }
+.tx-report-controls select { min-height:40px; padding:7px 10px; border:1px solid #d5cadd; border-radius:7px; background:#fff; color:inherit; }
+.tx-report-dates { margin:15px 0 10px; }
+.tx-report-metrics { margin:0 0 10px; gap:10px; }
+.tx-report-metrics .tx-tile { border-radius:8px; background:#f5f0f9; padding:12px; overflow-wrap:anywhere; }
+.tx-report-metrics dt,.tx-report-charges span { color:#63566e; font-size:.85rem; }
+.tx-report-metrics dd { margin:0; }
+.tx-report-metrics strong { font-size:clamp(1rem,2.7vw,1.45rem); }
+.tx-report-charges,.tx-report-counts { list-style:none; padding:0; margin:0 0 8px; }
+.tx-report-charges { display:flex; flex-wrap:wrap; gap:12px; font-size:1.1rem; }
+.tx-report-counts li { display:flex; justify-content:space-between; gap:12px; padding:5px 0; }
+.tx-report-block { border-top:1px solid #e4dae8; margin:14px 0 0; padding-top:14px; }
+.tx-report-details summary { width:fit-content; cursor:pointer; font-weight:650; }
+.tx-report-table { width:100%; margin-top:12px; border-collapse:collapse; table-layout:fixed; font-size:.86rem; }
+.tx-report-table td,.tx-report-table th { text-align:left; vertical-align:top; padding:8px 4px; border-bottom:1px solid #e4dae8; overflow-wrap:anywhere; }
+.tx-report-table th { font-weight:650; }
+.tx-report-table th:first-child { width:35%; }
+.tx-preview-heading { margin-bottom:14px; }
 @media(max-width:850px) { .tx-columns { grid-template-columns:1fr; } }
 @media(max-width:570px) { .tx-metrics { grid-template-columns:1fr; } }

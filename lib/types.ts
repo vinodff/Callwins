@@ -9,6 +9,7 @@ export interface Contact { id: string; name: string; phone: string; createdAt: s
 export const carrierStatuses = ["queued","ringing","connected","completed","failed","no-answer","busy"] as const;
 export type CarrierStatus = typeof carrierStatuses[number];
 export interface LiveCallReview { summary:string; nextStep:string; outcome:"interested" | "callback" | "declined" | "unclear" }
+export interface LiveCarrierCharge { amountMinor:number; currency:"INR" | "USD"; billableSeconds:number }
 export interface LiveCall {
   id: string;
   agentId: string;
@@ -24,12 +25,14 @@ export interface LiveCall {
   transcript: {speaker:"Agent" | "Contact"; text:string}[];
   summary?: string;
   review?: LiveCallReview;
+  carrierCharge?: LiveCarrierCharge;
+  carrierChargeProof?: string;
   dispatchAttempt: string;
   dispatchLeaseUntil: number;
   gatewayId?: string;
   gatewayProof?: string;
 }
-export type LiveCallView = Pick<LiveCall, "id" | "agentId" | "agentName" | "language" | "name" | "phone" | "callerId" | "createdAt" | "status" | "duration" | "transcript" | "summary" | "review"> & {
+export type LiveCallView = Pick<LiveCall, "id" | "agentId" | "agentName" | "language" | "name" | "phone" | "callerId" | "createdAt" | "status" | "duration" | "transcript" | "summary" | "review" | "carrierCharge"> & {
   hasReceipt:boolean;
   retryAt:number;
 };
