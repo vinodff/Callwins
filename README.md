@@ -16,7 +16,7 @@ Open [Taalpost](http://127.0.0.1:3000). Choose **Start free** and **Try a demo w
 ## Supabase
 
 1. Apply the SQL files in [supabase/migrations](supabase/migrations) in order.
-2. Copy [.env.example](.env.example) to `.env.local`. Set `SUPABASE_URL` and `SUPABASE_ANON_KEY` or `SUPABASE_PUBLISHABLE_KEY`. Keep `SUPABASE_SERVICE_ROLE_KEY` on the server. Lead intake, the public request inbox and the hosted campaign worker use that key.
+2. Copy [.env.example](.env.example) to `.env.local`. Set `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` and `SUPABASE_SECRET_KEY`. Lead intake, the public request inbox and the hosted campaign worker use the server-only secret key. Legacy projects can use `SUPABASE_ANON_KEY` and `SUPABASE_SERVICE_ROLE_KEY`. [Find your Supabase API keys](https://supabase.com/docs/guides/getting-started/api-keys#find-your-keys)
 3. Enable anonymous sign-ins in Supabase Auth to offer guest demos. Email sign-up follows the project's confirmation settings. Allow the app's `/api/auth/callback` in Supabase Auth redirect URLs for email recovery. To show Google sign-in, also configure Google as a provider and set `TAALPOST_GOOGLE_SIGN_IN=true`.
 4. Set `TAALPOST_PUBLIC_ORIGIN` to your canonical app origin when Next.js sits behind a reverse proxy.
 

@@ -3,11 +3,21 @@ import { ApiError, emptyWorkspace, seedDemo } from "./domain";
 import type { Profile, Workspace } from "./types";
 
 const url = () => (process.env.SUPABASE_URL || "").replace(/\/$/, "");
-const anon = () => process.env.SUPABASE_ANON_KEY || process.env.SUPABASE_PUBLISHABLE_KEY || "";
+const publicKey = () => process.env.SUPABASE_PUBLISHABLE_KEY || process.env.SUPABASE_ANON_KEY || "";
+const adminKey = () => process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || "";
 export function remoteMode() {
-  if (url() && anon()) return true;
-  if (url() || anon()) throw new ApiError("Supabase configuration is incomplete.", 503);
+  if (url() && publicKey()) return true;
+  if (url() || publicKey() || adminKey()) throw new ApiError("Supabase configuration is incomplete.", 503);
   return false;
+}
+export function remoteAdminAvailable() { return Boolean(adminKey()); }
+
+function adminCredentials() {
+  const key = adminKey();
+  if (!key) throw new ApiError("The server-side Supabase secret key is missing.", 503);
+  // Supabase converts opaque secret keys from the apikey header. Legacy keys are JWTs.
+  const access = key.startsWith("sb_secret_") ? undefined : key;
+  return {key, access};
 }
 type RemoteUser = { id: string; email?: string; user_metadata?: { name?: string }; is_anonymous?: boolean };
 type SessionResponse = { access_token?: string; refresh_token?: string; user?: RemoteUser };
@@ -15,10 +25,14 @@ export type UserSession = { user: Profile | null; access?: string; refresh?: str
 function profile(user: RemoteUser): Profile {
   return { id: user.id, email: user.email || "", name: user.user_metadata?.name || user.email?.split("@")[0] || "Demo workspace" };
 }
-async function request(path: string, method: string, access?: string, data?: unknown, extra?: Record<string,string>, key = anon()): Promise<Response> {
+async function request(path: string, method: string, access?: string, data?: unknown, extra?: Record<string,string>, key = publicKey()): Promise<Response> {
   try {
-    return await fetch(url() + path, { method, headers: { apikey: key, ...(access ? { Authorization: "Bearer " + access } : {}), "Content-Type": "application/json", ...extra }, body: data === undefined ? undefined : JSON.stringify(data), cache: "no-store", signal: AbortSignal.timeout(10000) });
+    return await fetch(url() + path, { method, headers: { apikey: key, ...(access ? { Authorization: "Bearer " + access } : {}), "Content-Type": "application/json", ...extra }, body: data === undefined ? undefined : JSON.stringify(data), cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10000) });
   } catch { throw new ApiError("Supabase is unavailable. Please try again.", 503); }
+}
+export function remoteAdminRequest(path: string, method: string, data?: unknown) {
+  const {key, access} = adminCredentials();
+  return request(path, method, access, data, undefined, key);
 }
 export async function remoteSign(action: "login" | "signup" | "demo", email: string, password: string, name: string): Promise<UserSession> {
   const res = action === "login" ? await request("/auth/v1/token?grant_type=password", "POST", undefined, {email,password}) :
@@ -78,7 +92,7 @@ export async function recoveryPassword(access:string,password:string) {
 }
 type Row = {data:Workspace; revision:number};
 const secretHash = (value:string) => createHash("sha256").update(value).digest("hex");
-async function read(id:string, access:string, key?:string): Promise<Row | undefined> {
+async function read(id:string, access?:string, key?:string): Promise<Row | undefined> {
   const res = await request("/rest/v1/workspaces?select=data,revision&owner=eq." + encodeURIComponent(id), "GET", access, undefined, undefined, key);
   if (!res.ok) throw new ApiError("Could not load your workspace. Check the Supabase migration and connection.", 503);
   return (await res.json() as Row[])[0];
@@ -96,9 +110,9 @@ export async function remoteWorkspace(user: Profile, access:string, demo = false
   }
   throw new ApiError("Could not initialize your workspace. Apply the supplied database migration.", 503);
 }
-export async function remoteUpdate(id:string, access:string, transform:(state:Workspace)=>void | false, user?:Profile, key?:string) {
+async function updateWorkspace(id:string, transform:(state:Workspace)=>void | false, load:()=>Promise<Row|undefined>, access?:string, key?:string) {
   for (let tries=0;tries<5;tries++) {
-    const row = user ? await remoteWorkspace(user,access) : await read(id,access,key);
+    const row = await load();
     if (!row) throw new ApiError("Workspace unavailable.",404);
     if (transform(row.data) === false) return row.data;
     const res = await request("/rest/v1/workspaces?select=revision&owner=eq."+encodeURIComponent(id)+"&revision=eq."+row.revision, "PATCH", access,
@@ -108,12 +122,17 @@ export async function remoteUpdate(id:string, access:string, transform:(state:Wo
   }
   throw new ApiError("Another workspace change is in progress. Retry this operation.",409);
 }
+export function remoteUpdate(id:string, access:string, transform:(state:Workspace)=>void | false, user:Profile) {
+  return updateWorkspace(id,transform,()=>remoteWorkspace(user,access),access);
+}
+export function remoteAdminUpdate(id:string, transform:(state:Workspace)=>void | false) {
+  const {key, access} = adminCredentials();
+  return updateWorkspace(id,transform,()=>read(id,access,key),access,key);
+}
 export async function remoteLead(secret:string,transform:(state:Workspace)=>void) {
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!key) throw new ApiError("The server-side Supabase intake key is missing.",503);
-  const res = await request("/rest/v1/workspaces?select=owner&secret_hash=eq."+secretHash(secret),"GET",key,undefined,undefined,key);
+  const res = await remoteAdminRequest("/rest/v1/workspaces?select=owner&secret_hash=eq."+secretHash(secret),"GET");
   if (!res.ok) throw new ApiError("Lead intake is unavailable.",503);
   const owner = (await res.json() as {owner:string}[])[0]?.owner;
   if (!owner) throw new ApiError("Invalid intake credentials.",401);
-  return remoteUpdate(owner,key,transform,undefined,key);
+  return remoteAdminUpdate(owner,transform);
 }

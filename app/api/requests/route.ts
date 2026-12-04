@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { ApiError } from "@/lib/domain";
 import { failed, json, sameSite } from "@/lib/http";
-import { remoteMode } from "@/lib/remote";
+import { remoteAdminRequest, remoteMode } from "@/lib/remote";
 import { prepareDatabaseFile } from "@/lib/database-file";
 
 export const runtime = "nodejs";
@@ -37,14 +37,8 @@ export async function POST(request: Request) {
   if(keys.some(k=>!fields[k] || fields[k].length > (k === "message" ? 2000 : 300)) || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(fields.email) || !/^[+\d ()-]{7,22}$/.test(fields.phone) || fields.phone.replace(/\D/g,"").length < 7 || fields.message.length < 10 || (kind === "partner" && fields.consent !== "yes")) return fail("Check your contact details and complete all fields.",400);
   try {
     if (remoteMode()) {
-      const secret = process.env.SUPABASE_SERVICE_ROLE_KEY;
-      if(!secret || !process.env.SUPABASE_URL) throw new ApiError("The request inbox requires the server-side Supabase key.",503);
-      const result = await fetch(new URL("/rest/v1/rpc/taalpost_submit_request",process.env.SUPABASE_URL), {
-        method:"POST",
-        headers:{apikey:secret, Authorization:"Bearer "+secret, "Content-Type":"application/json"},
-        body:JSON.stringify({request_id:id,request_kind:kind,request_fields:fields}),
-        redirect:"error",
-        signal:AbortSignal.timeout(8000),
+      const result = await remoteAdminRequest("/rest/v1/rpc/taalpost_submit_request","POST", {
+        request_id:id, request_kind:kind, request_fields:fields,
       });
       if(!result.ok) throw new Error();
       const status=await result.json();

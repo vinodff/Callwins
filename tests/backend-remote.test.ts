@@ -1,11 +1,18 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import { POST as submitRequest } from "../app/api/requests/route";
 import { emptyWorkspace, mutate } from "../lib/domain";
-import { remoteMode, remoteSign, remoteUpdate, remoteUser, remoteWorkspace } from "../lib/remote";
+import { remoteAdminRequest, remoteLead, remoteMode, remoteSign, remoteUpdate, remoteUser, remoteWorkspace } from "../lib/remote";
 
 const user = { id:"11111111-1111-1111-1111-111111111111",email:"test@example.invalid",name:"Test" };
-process.env.SUPABASE_URL = "https://placeholder.invalid";
-process.env.SUPABASE_ANON_KEY = "mock-public-key";
+test.beforeEach(()=>{
+  process.env.SUPABASE_URL = "https://placeholder.invalid";
+  process.env.SUPABASE_ANON_KEY = "mock-public-key";
+  delete process.env.SUPABASE_PUBLISHABLE_KEY;
+  delete process.env.SUPABASE_SECRET_KEY;
+  delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+});
 
 test("Supabase adapter handles duplicate initialization and retries a concurrent write against the latest revision",async context=>{
   const original=emptyWorkspace(user);
@@ -47,7 +54,65 @@ test("Supabase authentication refreshes an expired token and supports confirmati
 });
 
 test("incomplete Supabase configuration surfaces a connection error",()=>{
-  const key=process.env.SUPABASE_ANON_KEY;delete process.env.SUPABASE_ANON_KEY;
+  delete process.env.SUPABASE_ANON_KEY;
   assert.throws(remoteMode,/incomplete/);
-  process.env.SUPABASE_ANON_KEY=key;
+  delete process.env.SUPABASE_URL;
+  process.env.SUPABASE_SECRET_KEY="sb_secret_test";
+  assert.throws(remoteMode,/incomplete/);
+});
+
+test("Supabase keeps the publishable key and user access token in separate headers",async context=>{
+  process.env.SUPABASE_PUBLISHABLE_KEY="sb_publishable_test";
+  process.env.SUPABASE_SECRET_KEY="sb_secret_test";
+  const calls=context.mock.method(globalThis,"fetch",async(_input: string, options:RequestInit)=>{
+    const headers=new Headers(options.headers);
+    assert.equal(headers.get("apikey"),"sb_publishable_test");
+    assert.equal(headers.get("Authorization"),"Bearer owner-token");
+    return Response.json([{data:emptyWorkspace(user),revision:1}]);
+  });
+  assert.equal((await remoteWorkspace(user,"owner-token")).revision,1);
+  assert.equal(calls.mock.callCount(),1);
+});
+
+for(const credential of ["modern","legacy"] as const) {
+  test(`Supabase ${credential} server credentials authorize lead intake and both protected RPCs`,async context=>{
+    process.env.SUPABASE_SERVICE_ROLE_KEY="legacy-test-service-role";
+    if(credential==="modern") process.env.SUPABASE_SECRET_KEY="sb_secret_test";
+    const key=process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
+    const expectedBearer=credential==="modern" ? null : "Bearer " + key;
+    const calls=context.mock.method(globalThis,"fetch",async(input: string, options:RequestInit)=>{
+      const endpoint=new URL(input);
+      const headers=new Headers(options.headers);
+      assert.equal(headers.get("apikey"),key);
+      assert.equal(headers.get("Authorization"),expectedBearer);
+      assert.equal(options.redirect,"error");
+      if(endpoint.pathname.endsWith("taalpost_submit_request")) return Response.json("saved");
+      if(endpoint.pathname.endsWith("taalpost_running_workspaces")) return Response.json([{owner:user.id}]);
+      if(endpoint.searchParams.get("select")==="owner") return Response.json([{owner:user.id}]);
+      if(options.method==="GET") return Response.json([{data:emptyWorkspace(user),revision:1}]);
+      assert.equal(options.method,"PATCH");
+      return Response.json([{revision:2}]);
+    });
+    const updated=await remoteLead("local-lead-token",state=>mutate(state,{type:"contact.add",name:"Lead contact",phone:"9000000042"}));
+    assert.equal(updated.contacts.length,1);
+    const inbox=await submitRequest(new Request("http://localhost/api/requests",{
+      method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({
+        id:randomUUID(),kind:"contact",name:"Inbox contact",business:"Test business",
+        email:"test@example.invalid",phone:"9000000043",message:"This is a test message.",
+        teamSize:"10",industry:"Testing",volume:"10",
+      }),
+    }));
+    assert.equal(inbox.status,201);
+    const owners=await remoteAdminRequest("/rest/v1/rpc/taalpost_running_workspaces","POST",{batch_offset:0});
+    assert.deepEqual(await owners.json(),[{owner:user.id}]);
+    assert.equal(calls.mock.callCount(),5);
+  });
+}
+
+test("privileged calls fail closed without a configured server key",async context=>{
+  const calls=context.mock.method(globalThis,"fetch",async()=>Response.json([]));
+  await assert.rejects(remoteLead("local-lead-token",()=>{}),/secret key is missing/);
+  assert.equal(calls.mock.callCount(),0);
 });

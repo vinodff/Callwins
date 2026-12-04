@@ -3,7 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import { mutate } from "../lib/domain";
 import { localUpdate } from "../lib/local";
-import { remoteMode, remoteUpdate } from "../lib/remote";
+import { remoteAdminAvailable, remoteAdminRequest, remoteAdminUpdate, remoteMode } from "../lib/remote";
 import type { Workspace } from "../lib/types";
 
 for(const file of [".env.local",".env"]) {
@@ -14,8 +14,6 @@ const oneRun=process.argv.includes("--once");
 const stop=new AbortController();
 process.on("SIGINT",()=>stop.abort());
 process.on("SIGTERM",()=>stop.abort());
-const origin=process.env.SUPABASE_URL;
-const serviceKey=process.env.SUPABASE_SERVICE_ROLE_KEY;
 const dbPath=process.env.TAALPOST_DB_PATH || ".taalpost/workspace.sqlite";
 
 function runCampaigns(workspace:Workspace) {
@@ -51,14 +49,7 @@ function localOwners():string[] {
 }
 
 async function remoteOwners(offset:number):Promise<string[]> {
-  const url=new URL("/rest/v1/rpc/taalpost_running_workspaces",origin);
-  const response=await fetch(url,{
-    method:"POST",
-    headers:{apikey:serviceKey!,Authorization:"Bearer "+serviceKey,"Content-Type":"application/json"},
-    body:JSON.stringify({batch_offset:offset}),
-    signal:AbortSignal.timeout(8000),
-    redirect:"error",
-  });
+  const response=await remoteAdminRequest("/rest/v1/rpc/taalpost_running_workspaces","POST",{batch_offset:offset});
   if(!response.ok) throw new Error("Could not list running workspaces.");
   const found=await response.json() as {owner:string}[];
   return found.map(row=>row.owner);
@@ -77,7 +68,7 @@ async function tick(hosted:boolean) {
   }
   for(const owner of owners) {
     try {
-      if(hosted) await remoteUpdate(owner,serviceKey!,runCampaigns,undefined,serviceKey);
+      if(hosted) await remoteAdminUpdate(owner,runCampaigns);
       else localUpdate(owner,runCampaigns);
     } catch { bad++; }
   }
@@ -86,7 +77,7 @@ async function tick(hosted:boolean) {
 
 async function run() {
   const hosted=remoteMode();
-  if(hosted && !serviceKey) throw new Error("Set SUPABASE_SERVICE_ROLE_KEY for the hosted campaign worker.");
+  if(hosted && !remoteAdminAvailable()) throw new Error("Set SUPABASE_SECRET_KEY for the hosted campaign worker.");
   if(process.env.TAALPOST_CAMPAIGN_WORKER!=="1") throw new Error("Set TAALPOST_CAMPAIGN_WORKER=1 for both the app and this worker.");
   if(!oneRun) console.log("Processing simulated campaigns.");
   do {
