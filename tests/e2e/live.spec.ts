@@ -82,6 +82,7 @@ test("adds another approved recipient, selects a caller ID and syncs the live tr
   await details.getByRole("button", {name:"Generate AI call notes"}).click();
   await expect(details.getByText(review.summary)).toBeVisible();
   await details.getByRole("button", {name:"Close dialog"}).click();
+  await expect(details).toBeHidden();
   const search=page.getByPlaceholder("Search conversations");
   await search.fill("unrelated query");
   await expect(page.getByRole("button",{name:/Pilot contact/})).toHaveCount(0);

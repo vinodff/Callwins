@@ -58,5 +58,5 @@ function Content({slug}: {slug:string[]}) {
 export default async function MarketPage({params}:Params) {
   const {slug}=await params;
   if(!resolvePage(slug)) notFound();
-  return <div className="bd-public"><SiteHeader/><main className="mk-main"><Content slug={slug}/></main><SiteFooter/></div>;
+  return <div className="bd-public"><SiteHeader/><main id="main-content" tabIndex={-1} className="mk-main"><Content slug={slug}/></main><SiteFooter/></div>;
 }

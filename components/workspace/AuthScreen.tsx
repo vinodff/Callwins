@@ -5,12 +5,14 @@ import Link from "next/link";
 import { ArrowLeft, ArrowRight, AudioLines, LoaderCircle, Play } from "lucide-react";
 import { api, messageOf } from "./http";
 import { Brand } from "./Brand";
+import { hasAgentDraft, restoreConfirmedDraft, saveDraftForConfirmation } from "./agentDraft";
 
-type AuthReply = { user?: { id: string } | null; message?: string; url?:string; capabilities?:{google:boolean; recovery:boolean} };
+type AuthReply = { user?: { id: string; email?:string } | null; message?: string; url?:string; capabilities?:{google:boolean; recovery:boolean} };
 
-function destination(query: URLSearchParams) {
+function destination(query: URLSearchParams, email?:string) {
   const next = query.get("next");
-  if (next && /^\/workspace(?:\/[a-z]+)?(?:\?[^#]*)?$/.test(next)) return next;
+  if (next && next.length<=1200 && /^\/workspace(?:\/[a-z-]+)?(?:\?[^#\\\r\n]*)?$/.test(next)) return next;
+  if (query.get("draft")==="1") return hasAgentDraft(email) ? "/workspace/agents?draft=1" : restoreConfirmedDraft(email) || "/workspace";
   const draft = new URLSearchParams();
   for (const field of ["brief", "language", "voice"]) {
     const value = query.get(field);
@@ -20,7 +22,7 @@ function destination(query: URLSearchParams) {
     draft.set("new", "1");
     return "/workspace/agents?" + draft;
   }
-  return "/workspace";
+  return restoreConfirmedDraft(email) || "/workspace";
 }
 
 export function AuthScreen({ mode }: { mode: "login" | "signup" }) {
@@ -47,22 +49,28 @@ export function AuthScreen({ mode }: { mode: "login" | "signup" }) {
         if (p.get("oauth") === "complete") {
           let stored = "";
           try { stored = sessionStorage.getItem("taalpost.google.next") || ""; sessionStorage.removeItem("taalpost.google.next"); } catch { /* Storage is optional. */ }
-          window.location.replace(destination(new URLSearchParams({next:stored})));
-        } else window.location.replace(destination(p));
+          const continuation=stored && stored!=="/workspace" ? {next:stored} : undefined;
+          window.location.replace(destination(new URLSearchParams(continuation),result.user.email));
+        } else window.location.replace(destination(p,result.user.email));
       }
     }).catch(e => { if (mounted) setError(messageOf(e)); }).finally(() => { if (mounted) setReady(true); });
     return () => { mounted = false; };
   }, []);
 
-  async function submit(kind: string, body: unknown) {
+  async function submit(kind: string, body: Record<string,unknown>) {
     if (busy) return;
     setBusy(kind); setError(""); setNotice("");
     try {
       const response = await api<AuthReply>("/api/auth/" + kind, body);
       if (kind === "google" && response.url) window.location.assign(response.url);
       else if (kind === "reset") {window.history.replaceState(null,"","/login");setQuery("");setFormMode("login");setNotice(response.message || "Password updated. Sign in with your new password.");setBusy("");}
-      else if (response.user) window.location.assign(destination(new URLSearchParams(query)));
-      else { setNotice(response.message || "Check your email to finish creating your account."); setBusy(""); }
+      else if (response.user) window.location.assign(destination(new URLSearchParams(query),response.user.email));
+      else {
+        const saved=kind==="signup" && typeof body.email==="string" && saveDraftForConfirmation(body.email,new URLSearchParams(query));
+        const draftNotice=saved==="browser" ? " Your agent draft will be here when you sign in on this browser." : saved==="tab" ? " Keep this tab open and sign in here to recover your agent draft." : "";
+        setNotice((response.message || "Check your email to finish creating your account.")+draftNotice);
+        setBusy("");
+      }
     } catch (failure) {
       setError(messageOf(failure)); setBusy("");
     }

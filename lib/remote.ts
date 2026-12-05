@@ -104,14 +104,19 @@ async function read(id:string, access?:string, key?:string): Promise<Row | undef
   return (await res.json() as Row[])[0];
 }
 export async function remoteWorkspace(user: Profile, access:string, demo = false): Promise<Row> {
-  const row = await read(user.id,access);
+  async function readWithIdentity() {
+    const row=await read(user.id,access);
+    if (row) row.data.profile={...row.data.profile,id:user.id,email:user.email};
+    return row;
+  }
+  const row = await readWithIdentity();
   if (row) return row;
   const data = emptyWorkspace(user);
   if (demo) seedDemo(data);
   const res = await request("/rest/v1/workspaces", "POST", access, {owner:user.id, data, revision:0, secret_hash:secretHash(data.leadSecret)});
   if (res.ok) return {data,revision:0};
   if (res.status === 409) {
-    const existing = await read(user.id,access);
+    const existing = await readWithIdentity();
     if (existing) return existing;
   }
   throw new ApiError("Could not initialize your workspace. Apply the supplied database migration.", 503);

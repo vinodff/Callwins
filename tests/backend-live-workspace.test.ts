@@ -169,15 +169,45 @@ test("carrier updates are receipt-bound, persist actual transcripts and never ro
   await submitLiveCall(operator,input,update,async()=>json({id:"job2"}));
   const refresh={action:"refresh",id:input.id};
   const report={id:"job2",status:"completed",duration:41,summary:"Asked for a callback.",transcript:[{speaker:"Agent",text:"Hello"},{speaker:"Contact",text:"Call me later."}]};
+  await refreshLiveCall(operator,refresh,read,update,async()=>json({...report,status:"connected",duration:45}));
   const completed=await refreshLiveCall(operator,refresh,read,update,async(url,init)=>{
     assert.equal(String(url),gateway+"/job2");assert.equal(init?.method,"GET");return json(report);
   });
-  assert.equal(completed.status,"completed");assert.deepEqual((await read()).liveCalls?.[0].transcript,report.transcript);
+  assert.equal(completed.status,"completed");assert.equal(completed.duration,41);assert.deepEqual((await read()).liveCalls?.[0].transcript,report.transcript);
   const stale=await refreshLiveCall(operator,refresh,read,update,async()=>json({...report,status:"ringing",transcript:[],duration:0}));
   assert.equal(stale.status,"completed");assert.equal(stale.duration,41);
   await assert.rejects(refreshLiveCall(operator,refresh,read,update,async()=>new Response("not JSON")),/invalid status report/);
   await update(s=>{s.liveCalls![0].gatewayId="another-customers-job";});
   await assert.rejects(refreshLiveCall(operator,refresh,read,update,noNetwork),/could not be verified/);
+});
+
+test("older unanswered call reports never display ringing as talk time",async()=>{
+  const {input,update,read}=fixtures();
+  await submitLiveCall(operator,input,update,async()=>json({id:"missed"}));
+  await update(state=>{Object.assign(state.liveCalls![0],{status:"no-answer",duration:24});});
+  assert.equal(presentLiveCall((await read()).liveCalls![0]).duration,0);
+  const refreshed=await refreshLiveCall(operator,{id:input.id},read,update,async()=>json({id:"missed",status:"no-answer",transcript:[],duration:24}));
+  assert.equal(refreshed.duration,0);
+});
+
+test("a delayed failed-call response does not overwrite newer carrier duration",async()=>{
+  const {input,update,read}=fixtures();
+  await submitLiveCall(operator,input,update,async()=>json({id:"media-error"}));
+  const refresh={id:input.id};
+  const report={id:"media-error",status:"failed",duration:45,transcript:[]};
+  await refreshLiveCall(operator,refresh,read,update,async()=>json(report));
+  const started=Promise.withResolvers<void>();
+  const respond=Promise.withResolvers<Response>();
+  const pending=refreshLiveCall(operator,refresh,read,update,()=>{
+    started.resolve();
+    return respond.promise;
+  });
+  await started.promise;
+  try {
+    const recent=await refreshLiveCall(operator,refresh,read,update,async()=>json({...report,duration:40}));
+    assert.equal(recent.duration,40);
+  } finally { respond.resolve(json(report)); }
+  assert.equal((await pending).duration,40);
 });
 
 test("AI review requires a completed conversation and a trusted receipt, then persists the first result",async()=>{

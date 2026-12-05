@@ -15,7 +15,7 @@ test.beforeEach(()=>{
 });
 
 test("Supabase adapter handles duplicate initialization and retries a concurrent write against the latest revision",async context=>{
-  const original=emptyWorkspace(user);
+  const original=emptyWorkspace({...user,email:"old-owner@example.test",name:"Saved display name"});
   const concurrent=structuredClone(original);
   mutate(concurrent,{type:"contact.add",name:"Concurrent contact",phone:"9000000040"});
   let reads=0,patches=0;
@@ -33,9 +33,12 @@ test("Supabase adapter handles duplicate initialization and retries a concurrent
     if (patches===1) return Response.json([]);
     assert.equal(url.searchParams.get("revision"),"eq.2");
     const row=JSON.parse(String(options.body));assert.equal(row.data.contacts.length,2);assert.equal(row.revision,3);
+    assert.deepEqual(row.data.profile,{...user,name:"Saved display name"});
     return Response.json([{revision:3}]);
   });
-  assert.equal((await remoteWorkspace(user,"owner-token")).revision,1);
+  const loaded=await remoteWorkspace(user,"owner-token");
+  assert.equal(loaded.revision,1);
+  assert.deepEqual(loaded.data.profile,{...user,name:"Saved display name"});
   const updated=await remoteUpdate(user.id,"owner-token",state=>mutate(state,{type:"contact.add",name:"New contact",phone:"9000000041"}),user);
   assert.equal(updated.contacts.length,2);assert.equal(patches,2);
 });

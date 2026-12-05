@@ -32,13 +32,15 @@ export function SiteHeader() {
     return () => { document.removeEventListener("pointerdown", dismiss); document.removeEventListener("keydown", onKey); };
   }, [mobile, products]);
   function close() { setMobile(false); setProducts(false); }
-  return <header className="tp-header" ref={nav}>
+  useEffect(() => { if (mobile) productButton.current?.focus(); }, [mobile]);
+  return <header className="tp-header" ref={nav} onBlur={event=>{if (!event.currentTarget.contains(event.relatedTarget)) close();}}>
+    <a className="tp-skip" href="#main-content">Skip to content</a>
     <div className="tp-nav">
       <Link href="/" aria-label="CallsWins home" onClick={close}><BrandMark/></Link>
       <nav id="tp-nav-links" aria-label="Main navigation" className={'tp-nav-links' + (mobile ? ' tp-open' : '')}>
         <div className="tp-product-menu" ref={productMenu}>
           <button ref={productButton} type="button" aria-expanded={products} aria-controls="tp-product-links" onClick={() => setProducts(!products)}>Product <ChevronDown size={14}/></button>
-          {products && <div id="tp-product-links" className="tp-dropdown">{channelLinks.map(({href,title,detail,icon:Icon}) => <Link key={href} href={href} onClick={close}><Icon size={18}/><span>{title}<small>{detail}</small></span></Link>)}</div>}
+          <div id="tp-product-links" className="tp-dropdown" hidden={!products}>{channelLinks.map(({href,title,detail,icon:Icon}) => <Link key={href} href={href} onClick={close}><Icon size={18}/><span>{title}<small>{detail}</small></span></Link>)}</div>
         </div>
         {[["Voices","/voices"],["Pricing","/pricing"],["Industries","/industries"],["Docs","/docs"],["Contact","/contact"]].map(([label,url]) => <Link href={url} onClick={close} key={url}>{label}</Link>)}
         <Link className="tp-mobile-login" href="/login" onClick={close}>Sign in</Link>

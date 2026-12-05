@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRight, Building2, CalendarDays, ChevronDown, ClipboardCheck, Globe2, Mic, RotateCw, Square } from "lucide-react";
+import { saveAgentDraft } from "../workspace/agentDraft";
 
 export const languages = [
   ["Hindi","hi-IN","हिन्दी"],["Telugu","te-IN","తెలుగు"],["Tamil","ta-IN","தமிழ்"],["Kannada","kn-IN","ಕನ್ನಡ"],["Malayalam","ml-IN","മലയാളം"],["Marathi","mr-IN","मराठी"],["English","en-IN","English"],
@@ -57,7 +58,12 @@ export function BriefBuilder() {
     event.preventDefault();
     if (brief.trim().length < 5) { setNotice("Describe the call in at least five characters, or choose an example below."); input.current?.focus(); return; }
     active.current?.stop();
-    router.push("/signup?" + new URLSearchParams({brief:brief.trim(), language}).toString());
+    if (!saveAgentDraft({brief:brief.trim(),language})) {
+      setNotice("Your browser could not save this draft. Copy your brief, then use Start free to open a workspace.");
+      input.current?.focus();
+      return;
+    }
+    router.push("/signup?draft=1");
   }
   return <form className="tp-builder" id="builder" onSubmit={submit}>
     <div className="tp-builder-head"><label htmlFor="call-brief">What should your voice agent do?</label>

@@ -8,6 +8,9 @@
   font-family: var(--font-sans, "Segoe UI", sans-serif);
 }
 .bd-public a { color: inherit; text-decoration: none; }
+.tp-skip { position:absolute; left:12px; top:8px; z-index:10; transform:translateY(-160%); background:#fff; border:1px solid var(--bd-rule); border-radius:8px; padding:10px 14px; }
+.tp-skip:focus { transform:none; }
+.bd-public main:focus { outline:none; }
 .bd-public button, .bd-public input, .bd-public select, .bd-public textarea { font: inherit; }
 .bd-public button { cursor: pointer; }
 .bd-public .bd-container { width: min(1120px, calc(100% - 64px)); margin-inline: auto; }
@@ -60,6 +63,7 @@
 .tp-greeting-word { font-weight: 700; color: #4d287d; }
 .tp-hero-intro { display: grid; grid-template-columns: 1fr minmax(245px,.43fr); align-items: center; gap: clamp(24px,5vw,76px); text-align: left; padding: 0 4px; }
 .tp-hero-title { min-width: 0; }
+.tp-hero-start { margin-top:20px; }
 .tp-hero-title > .tp-greeting:hover { border-color: #b998d3; }
 .tp-postcard {
   position: relative; isolation: isolate; overflow: hidden; transform: rotate(2deg); text-align: left;

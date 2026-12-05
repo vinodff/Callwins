@@ -12,6 +12,11 @@ const terminal = (status:LiveCall["status"]) => ["completed","failed","busy","no
 const jobIdPattern = /^[a-zA-Z0-9_-]{1,128}$/;
 const requestIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
+function conversationDuration(status:LiveCall["status"], duration:number) {
+  // Older gateways could include elapsed ringing time on these outcomes.
+  return status==="busy" || status==="no-answer" ? 0 : duration;
+}
+
 function gatewayUrl() {
   let url:URL;
   try { url = new URL(process.env.TAALPOST_TELEPHONY_URL || ""); }
@@ -55,7 +60,7 @@ function gatewayKey(owner:string, id:string) {
 }
 export function presentLiveCall(c:LiveCall,owner?:string):LiveCallView {
   const {id,agentId,agentName,language,name,phone,callerId,createdAt,status,duration,transcript,summary}=c;
-  return {id,agentId,agentName,language,name,phone,callerId,createdAt,status,duration,transcript,summary,
+  return {id,agentId,agentName,language,name,phone,callerId,createdAt,status,duration:conversationDuration(status,duration),transcript,summary,
     review:readCallReview(c.review) ?? undefined,carrierCharge:owner ? readVerifiedCarrierCharge(owner,c) : undefined,
     hasReceipt:!!c.gatewayId,retryAt:c.dispatchLeaseUntil};
 }
@@ -162,7 +167,8 @@ function parseReport(input:unknown,expected:string) {
     if ((line.speaker!=="Agent" && line.speaker!=="Contact") || typeof line.text!=="string" || line.text.length>12000) throw new ApiError("The carrier returned an invalid transcript.",502);
     return {speaker:line.speaker as "Agent"|"Contact",text:line.text};
   });
-  return {status:r.status as CarrierStatus, duration:Math.round(r.duration), transcript, summary:typeof r.summary==="string" ? r.summary.slice(0,12000) : undefined,
+  const status=r.status as CarrierStatus;
+  return {status, duration:conversationDuration(status,Math.round(r.duration)), transcript, summary:typeof r.summary==="string" ? r.summary.slice(0,12000) : undefined,
     carrierCharge:readCarrierCharge(r.carrierCharge)};
 }
 export async function refreshLiveCall(user:LiveOperator, input:Record<string,unknown>, read:()=>Promise<Workspace>, update:WorkspaceChange, send:typeof fetch=fetch) {
@@ -186,8 +192,10 @@ export async function refreshLiveCall(user:LiveOperator, input:Record<string,unk
     if (row.status!==report.status && (terminal(row.status) || carrierStatuses.indexOf(row.status as CarrierStatus)>carrierStatuses.indexOf(report.status))) {
       return proofChanged ? undefined : false;
     }
+    if (!terminal(row.status) || row.duration===saved.duration) {
+      row.duration=terminal(report.status) ? report.duration : Math.max(row.duration,report.duration);
+    }
     row.status=report.status;
-    row.duration=Math.max(row.duration,report.duration);
     if (report.carrierCharge && terminal(report.status)) {
       const key=process.env.TAALPOST_LIVE_RECORD_KEY || process.env.TAALPOST_TELEPHONY_TOKEN!;
       row.carrierCharge=report.carrierCharge;

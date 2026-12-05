@@ -219,10 +219,17 @@ test("ringing calls report busy and unanswered carrier outcomes",async () => {
     for(const [cause,status] of [["USER_BUSY","busy"],["NO_ANSWER","no-answer"]]) {
       const {id}=await (await g.submit(randomUUID())).json();
       const call=g.carrier[g.carrier.length-1];
-      await g.webhook(call.hangup_url,{HangupCause:cause,Duration:"0"});
+      await g.webhook(call.hangup_url,{HangupCause:cause,Duration:"24"});
       assert.equal((await g.get(id)).status,status);
       assert.equal((await g.get(id)).duration,0);
     }
+    const {id}=await (await g.submit(randomUUID())).json();
+    const call=g.carrier[g.carrier.length-1];
+    await g.webhook(call.answer_url);
+    await g.webhook(call.hangup_url,{HangupCause:"MEDIA_TIMEOUT",Duration:"24"});
+    const result=await g.get(id);
+    assert.equal(result.status,"failed");
+    assert.equal(result.duration,24);
   } finally {await g.gateway.close();}
 });
 test("a failed media leg holds its channel until the carrier confirms hangup",async () => {

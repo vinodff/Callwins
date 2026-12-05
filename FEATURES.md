@@ -4,11 +4,11 @@ The inventory follows Outpero's public product and pricing descriptions. Its sig
 
 | ID | Priority | Feature | Status | Dependency |
 | --- | --- | --- | --- | --- |
-| 01 | P0 | Public home, brief builder and language handoff | Browser-tested | Browser speech recognition for dictation |
+| 01 | P0 | Public home, brief builder and language handoff | Browser-tested. Custom drafts carry over to the matching account after email confirmation in the same browser. | Browser storage and optional speech recognition for dictation |
 | 02 | P0 | Email signup, sign-in, logout and local password change | Verified locally | SQLite or Supabase Auth |
 | 03 | P0 | Agent creation, editing and deletion | Verified locally | Workspace storage |
 | 04 | P0 | Instant lead intake, saved contacts and do-not-call | Simulated calls. Lead replay and contact variable preservation covered. | Server key for hosted intake. Live lead-triggered dialing pending. |
-| 05 | P0 | Campaign CSV import, mappings, scheduling, pause and retry | Simulated calls. CSV and rescheduled retries covered. | Optional background worker. Live campaign dispatch pending. |
+| 05 | P0 | Campaign CSV import, mappings, scheduling, pause and retry | Simulated calls. Rechecks recent contact before sending a queued first attempt. | Optional background worker. Live campaign dispatch pending. |
 | 06 | P0 | Conversation search, filters, details and CSV export | Live and simulated calls share search and export, with status and transcripts. | Workspace storage |
 | 07 | P1 | Voice gallery and original samples | Browser-tested | Local audio assets |
 | 08 | P1 | Pricing and channel calculator | Browser-tested | Illustrative rates |
@@ -24,3 +24,16 @@ The inventory follows Outpero's public product and pricing descriptions. Its sig
 | 18 | P2 | Carrier compliance and dispatch recovery | Approved test destinations and same-request retry for an uncertain receipt. | Production carrier route and registration. |
 
 All three migrations were exercised on isolated PostgreSQL 18.4 and applied to hosted Supabase. Hosted checks confirmed guest sign-in, persisted lead intake and workspace isolation. The Vobiz outbound path has completed a live test. The additional number and review workflows are exercised with provider fixtures.
+
+## What to build next
+
+Start with small real-estate teams that follow up on new enquiries in Telugu. Ask pilot users to create an agent from the site-visit template, run a practice call, and review the result on their phones. Measure how many reach the result without help and how long it takes.
+
+| Order | Improvement | What customers gain | Measure |
+| --- | --- | --- | --- |
+| 1 | Connect one lead source and guide an approved live test | Enquiries from an existing form or CRM can get a timely call after the team verifies the number, permission, and calling hours. | Median time from enquiry to first call attempt |
+| 2 | Add a follow-up inbox with appointment booking | The team can see who needs a callback, confirm a time, and assign a lead to a person. | Visits booked and attended per 100 eligible enquiries |
+| 3 | Show outcomes and cost together | Owners can see what calls produced and verify which charges are known before expanding. | Cost per qualified lead and booked visit, with charge coverage shown |
+| 4 | Translate the core workspace and keep setup guided | Staff can create agents, read results, and recover from errors in Telugu, Hindi, or English. | Completion without help across languages, devices, and keyboard use |
+
+Live lead-triggered calling, live bulk campaigns, and delivery to calendar or CRM still need production connections. The existing practice flow is ready for usability sessions while those connections are developed.

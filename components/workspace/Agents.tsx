@@ -1,10 +1,11 @@
 "use client";
 import { useEffect, useState, type FormEvent } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { AudioLines, Globe2, Pencil, Phone, Plus, Sparkles, Trash2 } from "lucide-react";
 import { languages, outcomes, type Agent, type Direction, type Language, type Outcome } from "../../lib/types";
 import { Button, Empty, Heading, Modal, outcomeLabel, type PanelProps } from "./ui";
 import { LiveDial, type LiveAccess } from "./LiveCalls";
+import { takeAgentDraft } from "./agentDraft";
 
 const voices = ["Mira", "Arun", "Tara", "Kabir"];
 const greetings: Record<Language,string> = {English:"Hello! Is this a good time to speak?",Hindi:"नमस्ते जी! क्या अभी आपसे बात कर सकते हैं?",Tamil:"வணக்கம்! இப்போது பேசலாமா?",Telugu:"నమస్కారం అండి! ఇప్పుడు మాట్లాడవచ్చా?",Kannada:"ನಮಸ್ಕಾರ! ಈಗ ಮಾತನಾಡಬಹುದೇ?",Malayalam:"നമസ്കാരം! ഇപ്പോൾ സംസാരിക്കാമോ?",Marathi:"नमस्कार! आत्ता बोलायला वेळ आहे का?"};
@@ -17,14 +18,32 @@ export function Agents({ data, mutate, busy,live,onNumbersChange }: PanelProps &
   const [carrierAgent,setCarrierAgent]=useState<Agent|null>(null);
   const [remove, setRemove] = useState<Agent | null>(null);
   const [enhance,setEnhance] = useState(false);
+  const [draftNotice,setDraftNotice]=useState("");
   const router = useRouter();
+  const urlAction=useSearchParams().toString();
   useEffect(() => {
-    const p = new URLSearchParams(window.location.search);
-    if (!p.has("new") && !p.has("brief")) return;
-    const lang = languages.find(l => l.toLowerCase() === p.get("language")?.toLowerCase()) || blank.language;
-    setDraft({ ...blank, brief: (p.get("brief") || "").slice(0, 4000), language: lang, voice: (p.get("voice") || blank.voice).slice(0,80) });
-    window.history.replaceState(null, "", "/workspace/agents");
-  }, []);
+    const url=new URL(window.location.href);
+    const params=url.searchParams;
+    const fromDraft=params.get("draft")==="1";
+    const requestedAgent=params.get("test");
+    if (fromDraft || params.has("new") || params.has("brief")) {
+      const stored=fromDraft ? takeAgentDraft(data.profile.email) : null;
+      const language=stored?.language || languages.find(value=>value.toLowerCase()===params.get("language")?.toLowerCase()) || blank.language;
+      setDraft({...blank,brief:(stored?.brief || params.get("brief") || "").slice(0,4000),language,voice:(stored?.voice || params.get("voice") || blank.voice).slice(0,80)});
+      setDraftNotice(fromDraft && !stored ? "Your draft could not be loaded. You can write new instructions below." : "");
+      setEnhance(false);
+    } else if (requestedAgent) {
+      const agent=data.agents.find(agent=>agent.id===requestedAgent);
+      if (agent) setTest(agent);
+    } else return;
+    for (const key of ["new","draft","brief","language","voice","test"]) params.delete(key);
+    window.history.replaceState(null,"",url);
+  }, [urlAction,data.agents,data.profile.email]);
+  function openDraft(next:Draft) {
+    setDraftNotice("");
+    setEnhance(false);
+    setDraft(next);
+  }
   async function save(event: FormEvent) {
     event.preventDefault(); if (!draft) return;
     if (await mutate({ type: "agent.save", ...draft }, draft.id ? "Agent updated." : "Voice agent created.")) setDraft(null);
@@ -36,28 +55,29 @@ export function Agents({ data, mutate, busy,live,onNumbersChange }: PanelProps &
     if (ok) { setTest(null); router.push("/workspace/calls"); }
   }
   return <>
-    <Heading title="Voice agents" detail="Give each agent a voice, a language and a job to do."><Button onClick={() => setDraft({...blank})}><Plus size={16}/>New agent</Button></Heading>
-    {!data.agents.length ? <Empty title="Create your first voice agent" detail="Write a short brief, then test how a conversation plays out."/> :
+    <Heading title="Voice agents" detail="Give your agent one job, choose a language, and try a practice call."><Button onClick={() => openDraft({...blank})}><Plus size={16}/>New agent</Button></Heading>
+    {!data.agents.length ? <Empty title="Create your first voice agent" detail="Describe what the agent should ask and what information it should collect."/> :
       <div className="bd-cards">{data.agents.map((agent, i) => <article key={agent.id} className="bd-agent-card">
         <div className={"bd-agent-banner shade-" + (i % 3)} aria-hidden><div className="bd-wave">{Array.from({length: 44}, (_, j) => <i key={j} style={{height: Math.round(9 + Math.abs(Math.cos((i+j)*.43)*Math.sin(j*.24))*54) + "px"}}/>)}</div><span className="bd-agent-glyph"><AudioLines size={21}/></span></div>
         <div className="bd-agent-info"><h2>{agent.name}</h2><div className="bd-meta"><Globe2 size={14}/>{agent.language}<span>·</span>{agent.voice}</div><p>{agent.brief}</p>
-          <div className="bd-card-actions"><Button secondary onClick={() => setTest(agent)}><Phone size={14}/>Test call</Button><button className="bd-icon" onClick={() => setDraft({...agent})} aria-label={"Edit " + agent.name} title="Edit agent"><Pencil size={16}/></button><button className="bd-icon" onClick={() => setRemove(agent)} aria-label={"Delete " + agent.name} title="Delete agent"><Trash2 size={16}/></button></div>
+          <div className="bd-card-actions"><Button secondary onClick={() => setTest(agent)}><Phone size={14}/>Practice call</Button><button className="bd-icon" onClick={() => openDraft({...agent})} aria-label={"Edit " + agent.name} title="Edit agent"><Pencil size={16}/></button><button className="bd-icon" onClick={() => setRemove(agent)} aria-label={"Delete " + agent.name} title="Delete agent"><Trash2 size={16}/></button></div>
           {(live.enabled || live.canManageRecipients) && <button className="bd-textlink bd-live-action" onClick={()=>setCarrierAgent(agent)}>Place live test call</button>}
         </div></article>)}</div>}
-    {draft && <Modal title={draft.id ? "Edit voice agent" : "New voice agent"} close={() => setDraft(null)}><form className="bd-form" onSubmit={save}>
+    {draft && <Modal title={draft.id ? "Edit voice agent" : "New voice agent"} close={() => {if (!busy) setDraft(null);}}>{draftNotice && <p className="bd-form-note" role="status">{draftNotice}</p>}<form className="bd-form" onSubmit={save}>
       <label>Agent name<input required autoFocus value={draft.name} maxLength={80} onChange={e => setDraft({...draft, name:e.target.value})} placeholder="e.g. Mira from Acme"/></label>
       <div className="bd-grid2"><label>Language<select value={draft.language} onChange={e => setDraft({...draft, language:e.target.value as Language})}>{languages.map(l => <option key={l}>{l}</option>)}</select></label>
       <label>Voice<select value={draft.voice} onChange={e => setDraft({...draft, voice:e.target.value})}>{[...new Set([...voices, draft.voice])].map(voice => <option key={voice}>{voice}</option>)}</select></label></div>
-      <label>Call brief<textarea required rows={5} minLength={5} maxLength={4000} value={draft.brief} onChange={e => setDraft({...draft, brief:e.target.value})} placeholder="Introduce our studio, confirm the enquiry and arrange a visit."/></label>
+      <label>Call brief<textarea required rows={5} minLength={5} maxLength={4000} aria-describedby="agent-brief-hint" value={draft.brief} onChange={e => setDraft({...draft, brief:e.target.value})} placeholder="Introduce our studio, confirm the enquiry and arrange a visit."/></label>
+      <p className="bd-form-note" id="agent-brief-hint">Write in plain language. Say why the agent is calling, what it should ask, and what it should do next.</p>
       <div><button type="button" className="bd-textlink" aria-expanded={enhance} onClick={() => setEnhance(!enhance)}><Sparkles size={15}/>Enhance opening</button></div>
       {enhance && <div className="bd-enhance"><p><b>{draft.language} greeting</b></p><p>{greetings[draft.language]}</p><button type="button" className="bd-textlink" disabled={draft.brief.includes(greetings[draft.language]) || draft.brief.length + greetings[draft.language].length + 2 > 4000} onClick={() => {setDraft({...draft,brief:(greetings[draft.language] + "\n\n" + draft.brief).trim()});setEnhance(false);}}>Use greeting</button></div>}
-      <div className="bd-actions"><Button secondary onClick={() => setDraft(null)}>Cancel</Button><Button type="submit" busy={busy}>{draft.id ? "Save changes" : "Create agent"}</Button></div>
+      <div className="bd-actions"><Button secondary disabled={busy} onClick={() => setDraft(null)}>Cancel</Button><Button type="submit" busy={busy}>{draft.id ? "Save changes" : "Create agent"}</Button></div>
     </form></Modal>}
-    {test && <Modal title="Test call" close={() => setTest(null)}><p className="bd-form-note">Simulate a conversation with {test.name}. The result is saved to Conversations. No phone number is dialed.</p>
+    {test && <Modal title="Practice call" close={() => {if (!busy) setTest(null);}}><p className="bd-form-note">Try {test.name} without dialing a phone. Use the sample details below or change them before running the simulation.</p>
       <form onSubmit={run} className="bd-form"><label>Contact name<input name="name" defaultValue="Sample customer" maxLength={80} required/></label><label>Phone number<input name="phone" type="tel" defaultValue="+12025550101" required maxLength={25}/></label>
         <div className="bd-grid2"><label>Call direction<select name="direction"><option value="outbound">Outbound</option><option value="inbound">Inbound</option></select></label>
         <label>Test outcome<select name="scenario">{outcomes.map(o => <option key={o} value={o}>{outcomeLabel[o]}</option>)}</select></label></div>
-        <div className="bd-actions"><Button secondary onClick={() => setTest(null)}>Cancel</Button><Button type="submit" busy={busy}>Run simulation</Button></div>
+        <div className="bd-actions"><Button secondary disabled={busy} onClick={() => setTest(null)}>Cancel</Button><Button type="submit" busy={busy}>Run simulation</Button></div>
       </form></Modal>}
     {carrierAgent && <LiveDial agent={carrierAgent} live={live} onNumbersChange={onNumbersChange} close={()=>setCarrierAgent(null)} onQueued={id=>{setCarrierAgent(null);router.push("/workspace/calls?live="+encodeURIComponent(id));}}/>}
     {remove && <Modal title="Delete voice agent?" close={() => setRemove(null)}><p className="bd-form-note">Remove {remove.name} from this workspace? Its past conversations will remain in your history.</p>

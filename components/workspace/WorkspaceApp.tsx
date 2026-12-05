@@ -21,6 +21,7 @@ import { sectionHref, type Section } from "./navigation";
 import { Feedback } from "./ui";
 
 const noLiveAccess:LiveAccess = {enabled:false,canManageRecipients:false,numbers:[]};
+type LiveCheck = {state:"loading" | "failed"} | {state:"ready";access:LiveAccess};
 
 const nav = [
   { id: "overview", label: "Overview", icon: LayoutDashboard },
@@ -37,16 +38,24 @@ const nav = [
 export function WorkspaceApp({ section, campaignWorker }: { section: Section; campaignWorker:boolean }) {
   const router = useRouter();
   const [data, setData] = useState<Workspace | null>(null);
-  const [live,setLive]=useState<LiveAccess>(noLiveAccess);
+  const [liveCheck,setLiveCheck]=useState<LiveCheck>({state:"loading"});
+  const [liveRetry,setLiveRetry]=useState(0);
+  const live=liveCheck.state==="ready" ? liveCheck.access : noLiveAccess;
   const identity=data?.profile.id;
   useEffect(()=>{
     if (!identity) return;
     let active=true;
-    void api<LiveAccess>("/api/live?capabilities=1").then(result=>{if(active)setLive(result);}).catch(()=>{if(active)setLive(noLiveAccess);});
+    void api<LiveAccess>("/api/live?capabilities=1").then(access=>{if(active)setLiveCheck({state:"ready",access});}).catch(()=>{if(active)setLiveCheck({state:"failed"});});
     return ()=>{active=false;};
-  },[identity]);
+  },[identity,liveRetry]);
+  function retryLiveCheck() {
+    setLiveCheck({state:"loading"});
+    setLiveRetry(value=>value+1);
+  }
   const updateRecipients=useCallback((numbers:string[])=>{
-    setLive(previous=>({...previous,numbers,enabled:previous.canManageRecipients && numbers.length>0}));
+    setLiveCheck(previous=>previous.state==="ready"
+      ? {state:"ready",access:{...previous.access,numbers,enabled:previous.access.canManageRecipients && numbers.length>0}}
+      : previous);
   },[]);
   const [failure, setFailure] = useState("");
   const [error, setError] = useState("");
@@ -148,19 +157,24 @@ export function WorkspaceApp({ section, campaignWorker }: { section: Section; ca
   return <Feedback.Provider value={error}><div className="bd-shell bd-root">
     <a className="bd-skip" href="#workspace-main">Skip to content</a>
     {drawer && <button aria-label="Close navigation" tabIndex={-1} className="bd-shade" onClick={() => setDrawer(false)}/>}
-    <aside ref={navigation} role={drawer ? "dialog" : undefined} aria-modal={drawer || undefined} className={"bd-sidebar" + (drawer ? " open" : "")} aria-label="Workspace navigation">
+    <aside id="workspace-navigation" ref={navigation} role={drawer ? "dialog" : undefined} aria-modal={drawer || undefined} className={"bd-sidebar" + (drawer ? " open" : "")} aria-label="Workspace navigation">
       <div className="bd-side-top"><Brand /><button ref={closeDrawerButton} className="bd-icon bd-mobile" onClick={() => setDrawer(false)} aria-label="Close menu"><X size={18}/></button></div>
       <div className="bd-nav-caption">Workspace</div>
       <nav>{nav.map(({ id, label, icon: Icon }) => <Link key={id} aria-current={section === id ? "page" : undefined} className={section === id ? "active" : ""} href={sectionHref(id)} onClick={() => setDrawer(false)}><Icon size={18}/>{label}</Link>)}</nav>
       <div className="bd-sidebar-foot"><span className="bd-avatar">{data?.profile.name.slice(0,1).toUpperCase() || "W"}</span><div><b>{data?.profile.name || "Workspace"}</b><small>Personal workspace</small></div><button className="bd-icon" onClick={() => void logout()} aria-label="Sign out" title="Sign out"><LogOut size={16}/></button></div>
     </aside>
-    <main id="workspace-main" inert={drawer} className="bd-main">
-      <div className="bd-topbar"><div><button ref={openDrawerButton} className="bd-mobile bd-icon" aria-label="Open navigation" aria-expanded={drawer} onClick={() => setDrawer(true)}><Menu size={20}/></button><span>Workspace</span><ChevronRight size={14}/><strong>{selected.label}</strong></div><span className="bd-sim"><span className="bd-dot"/> {live.enabled ? "Live tests enabled" : "Simulation mode"}</span></div>
+    <main id="workspace-main" tabIndex={-1} inert={drawer} className="bd-main">
+      <div className="bd-topbar"><div><button ref={openDrawerButton} className="bd-mobile bd-icon" aria-label="Open navigation" aria-controls="workspace-navigation" aria-expanded={drawer} onClick={() => setDrawer(true)}><Menu size={20}/></button><span>Workspace</span><ChevronRight size={14}/><strong>{selected.label}</strong></div>
+        {identity && (liveCheck.state==="failed" ? <button type="button" className="bd-textlink" onClick={retryLiveCheck}>Retry call setup</button> :
+          liveCheck.state==="loading" ? <span className="bd-sim" role="status">Checking call access…</span> :
+          live.canManageRecipients && !live.enabled ? <Link className="bd-sim" href="/workspace/connections#phone-numbers">Add a test number</Link> :
+          <span className="bd-sim"><span className="bd-dot" aria-hidden="true"/> {live.enabled ? "Live test calls enabled" : "Practice mode"}</span>)}
+      </div>
       <div className="bd-content">
         {error && <div className="bd-alert" role="alert"><CircleAlert size={16}/>{error}<button type="button" aria-label="Dismiss error" className="bd-icon" onClick={() => setError("")}><X size={15}/></button></div>}
         {tickError && <div className="bd-alert" role="alert">{tickError}<button onClick={() => setTickError("")} className="bd-textlink">Retry processing</button></div>}
         {failure ? <div className="bd-empty"><h2>Workspace unavailable</h2><p role="alert">{failure}</p><button className="bd-btn bd-primary" onClick={() => void load()}>Try again</button></div> : !props ? <div className="bd-loading" role="status"><Activity size={24}/> Loading your workspace…</div> :
-          section === "overview" ? <Overview {...props}/> : section === "agents" ? <Agents {...props} live={live} onNumbersChange={updateRecipients}/> : section === "leads" ? <Leads {...props}/> : section === "campaigns" ? <Campaigns {...props} campaignWorker={campaignWorker}/> : section === "contacts" ? <Contacts {...props}/> : section === "calls" ? <Calls {...props} liveEnabled={live.enabled || live.canManageRecipients}/> : section === "usage" ? <Usage {...props}/> : section === "connections" ? <Connections {...props} phoneNumbers={live.canManageRecipients ? <PhoneNumbers numbers={live.numbers} onNumbersChange={updateRecipients}/> : undefined}/> : <Settings {...props}/>}
+          section === "overview" ? <Overview {...props} live={live}/> : section === "agents" ? <Agents {...props} live={live} onNumbersChange={updateRecipients}/> : section === "leads" ? <Leads {...props}/> : section === "campaigns" ? <Campaigns {...props} campaignWorker={campaignWorker}/> : section === "contacts" ? <Contacts {...props}/> : section === "calls" ? <Calls {...props} liveEnabled={live.enabled || live.canManageRecipients}/> : section === "usage" ? <Usage {...props}/> : section === "connections" ? <Connections {...props} phoneNumbers={live.canManageRecipients ? <PhoneNumbers numbers={live.numbers} onNumbersChange={updateRecipients}/> : undefined}/> : <Settings {...props}/>}
       </div>
       {notice && <div className="bd-toast" role="status"><Check size={17}/>{notice}</div>}
     </main>

@@ -101,9 +101,9 @@ export function LiveDial({agent,live,close,onQueued,onNumbersChange}: {
   </Modal>;
 }
 
-export function LiveHistory({enabled,calls,visibleCalls,setCalls}:{enabled:boolean;calls:LiveCall[];visibleCalls:LiveCall[];setCalls:Dispatch<SetStateAction<LiveCall[]>>}) {
-  const [detail,setDetail]=useState("");
-  const [error,setError]=useState("");
+export function LiveHistory({enabled,calls,visibleCalls,setCalls,detail,selectDetail}:{enabled:boolean;calls:LiveCall[];visibleCalls:LiveCall[];setCalls:Dispatch<SetStateAction<LiveCall[]>>;detail:string;selectDetail:(id:string)=>void}) {
+  const [error,setError]=useState<{callId:string;message:string} | null>(null);
+  const [refreshError,setRefreshError]=useState("");
   const [retryOpen,setRetryOpen]=useState(false);
   const [busy,setBusy]=useState(false);
   const [autoRefreshing,setAutoRefreshing]=useState(false);
@@ -113,13 +113,7 @@ export function LiveHistory({enabled,calls,visibleCalls,setCalls}:{enabled:boole
   const merge=useCallback((latest:LiveCall)=>{
     setCalls(old=>[latest,...old.filter(row=>row.id!==latest.id)].sort((a,b)=>b.createdAt.localeCompare(a.createdAt)));
   },[setCalls]);
-  useEffect(()=>{
-    let active=true;
-    const target=new URLSearchParams(window.location.search).get("live");
-    if (target) setDetail(target);
-    void api<{calls:LiveCall[]}>("/api/live").then(r=>{if(active)setCalls(r.calls);}).catch(e=>{if(active)setError(messageOf(e));});
-    return ()=>{active=false;};
-  },[setCalls]);
+  useEffect(()=>{setRetryOpen(false);},[detail]);
   const pendingIds=calls.filter(polling).map(row=>row.id).join(",");
   useEffect(()=>{
     if (!enabled || !pendingIds) return;
@@ -129,13 +123,16 @@ export function LiveHistory({enabled,calls,visibleCalls,setCalls}:{enabled:boole
       handling.current=true;
       setAutoRefreshing(true);
       try {
+        let failed=false;
         for (const id of pendingIds.split(",")) {
           if (!active) return;
-          const result=await api<{call:LiveCall}>("/api/live",{action:"refresh",id});
-          if (active) merge(result.call);
+          try {
+            const result=await api<{call:LiveCall}>("/api/live",{action:"refresh",id});
+            if (active) merge(result.call);
+          } catch {failed=true;}
         }
-        if(active)setError("");
-      }catch(e){if(active)setError(messageOf(e));}finally{handling.current=false;setAutoRefreshing(false);}
+        if (active) setRefreshError(failed ? "Some live call updates are unavailable. Open a call to refresh it." : "");
+      } finally {handling.current=false;setAutoRefreshing(false);}
     },6500);
     return ()=>{active=false;clearInterval(timer);};
   },[pendingIds,enabled,merge]);
@@ -147,17 +144,18 @@ export function LiveHistory({enabled,calls,visibleCalls,setCalls}:{enabled:boole
   },[call?.status,call?.retryAt]);
   async function action(command:"refresh"|"retry"|"review") {
     if (!call || handling.current) return;
-    handling.current=true; setBusy(true);setError("");
+    handling.current=true; setBusy(true);setError(null);
     try {
       const result=await api<{call:LiveCall}>("/api/live",{action:command,id:call.id,confirmed:command==="retry"});
       merge(result.call);setRetryOpen(false);setNow(Date.now());
-    }catch(e){setError(messageOf(e));}finally{handling.current=false;setBusy(false);}
+      if (command==="refresh") setRefreshError("");
+    }catch(e){setError({callId:call.id,message:messageOf(e)});}finally{handling.current=false;setBusy(false);}
   }
-  function close() {setDetail("");setRetryOpen(false);setError("");}
-  if (!visibleCalls.length && !call && !error) return null;
+  function close() {selectDetail("");setRetryOpen(false);setError(null);}
+  if (!visibleCalls.length && !call && !refreshError) return null;
   return <section className="bd-box bd-live-history"><div className="bd-box-title"><h2>Live carrier calls</h2></div>
-    {error && !call && <div className="bd-alert" role="alert">{error}</div>}
-    {visibleCalls.map(c=><button key={c.id} className="bd-activity-row bd-live-row" onClick={()=>{setDetail(c.id);setError("");setRetryOpen(false);}}><span className="bd-avatar"><PhoneCall size={16}/></span><span><b>{c.name}</b><small>{c.phone} · {c.agentName} · {timeStamp(c.createdAt)}</small></span><span className="bd-pill">{liveStatusLabel[c.status]}</span></button>)}
+    {refreshError && !call && <div className="bd-alert" role="status">{refreshError}</div>}
+    {visibleCalls.map(c=><button key={c.id} className="bd-activity-row bd-live-row" onClick={()=>{selectDetail(c.id);setError(null);setRetryOpen(false);}}><span className="bd-avatar"><PhoneCall size={16}/></span><span><b>{c.name}</b><small>{c.phone} · {c.agentName} · {timeStamp(c.createdAt)}</small></span><span className="bd-pill">{liveStatusLabel[c.status]}</span></button>)}
     {call && <Modal title="Live call details" close={close}><div className="bd-detail">
       <div className="bd-between"><h3>{call.name}</h3><span className="bd-pill" role="status">{liveStatusLabel[call.status]}</span></div><p>{call.phone} · {timeStamp(call.createdAt)}</p>
       <dl className="bd-facts">{Object.entries({Agent:call.agentName,Language:call.language,Duration:duration(call.duration),Direction:"Outbound",...(call.callerId ? {"Caller ID":call.callerId} : {})}).map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
@@ -168,7 +166,7 @@ export function LiveHistory({enabled,calls,visibleCalls,setCalls}:{enabled:boole
         <p className="bd-form-note">Sarvam reads the transcript to suggest a summary and next step.</p>
       </div>}
       <h4>Call transcript</h4>{call.transcript.length ? <ol className="bd-transcript">{call.transcript.map((line,i)=><li key={i}><b>{line.speaker}</b><p>{line.text}</p></li>)}</ol> : <p className="bd-form-note">The call transcript is not available yet.</p>}
-      {error && <div className="bd-alert" role="alert">{error}</div>}
+      {error?.callId===call.id && <div className="bd-alert" role="alert">{error.message}</div>}
       {enabled && call.hasReceipt && <Button secondary busy={busy || autoRefreshing} onClick={()=>void action("refresh")}><RefreshCw size={15}/>Refresh carrier status</Button>}
       {enabled && !call.hasReceipt && (call.status==="unconfirmed" || (call.status==="submitting" && call.retryAt<=now)) && <div className="bd-form"><p className="bd-form-note">The carrier receipt is unconfirmed. Retrying sends the same request ID and may place the call if the carrier has not received it.</p>
         {!retryOpen ? <div><Button secondary onClick={()=>setRetryOpen(true)}>Retry existing request</Button></div> : <div className="bd-actions"><Button secondary onClick={()=>setRetryOpen(false)}>Cancel</Button><Button busy={busy || autoRefreshing} onClick={()=>void action("retry")}>Confirm retry to {call.phone}</Button></div>}</div>}

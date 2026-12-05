@@ -69,7 +69,6 @@ function placeCall(state: Workspace, agent: Agent, contact: Contact, direction: 
   state.calls.unshift(simulatedProvider.simulate({ agent:{...agent,brief}, contact, direction, source, scenario, attempt:history.length, previous:history[0], signingSecret:state.leadSecret, campaignId }));
 }
 export function intake(state: Workspace, agentId: string, data: Record<string,unknown>, key?: string) {
-  const agent = findItem(state.agents, agentId, "Agent");
   const variables=customFields(data.variables);
   const fingerprint = key ? createHash("sha256").update(JSON.stringify([phoneNumber(data.phone),field(data.name,"Contact name",100),Object.entries(variables).sort()])).digest("hex") : undefined;
   if (key) {
@@ -79,6 +78,7 @@ export function intake(state: Workspace, agentId: string, data: Record<string,un
       return existing;
     }
   }
+  const agent = findItem(state.agents, agentId, "Agent");
   const contact=contactFor(state, data.name, data.phone);
   if (data.variables !== undefined) contact.variables={...contact.variables,...variables};
   placeCall(state, agent, contact, "outbound", "lead");
@@ -121,11 +121,15 @@ function settings(campaign: Campaign, data: Record<string, unknown>) {
     }))].sort();
   }
 }
+function recentlyCalledContacts(calls:Workspace["calls"], days:number, now=Date.now()) {
+  const cutoff=now-days*86400000;
+  return new Set(days>0 ? calls.filter(call=>Date.parse(call.createdAt)>cutoff).map(call=>call.contactId) : []);
+}
 function createCampaign(state: Workspace, data: Record<string, unknown>) {
   const agent = findItem(state.agents, data.agentId, "Agent");
   if (!Array.isArray(data.contacts) || data.contacts.length === 0 || data.contacts.length > 2000) throw new ApiError("Import between 1 and 2,000 contacts per campaign.");
   const skipRecentDays = integer(data.skipRecentDays ?? 0, "Skip recent days", 0, 365);
-  const recent = new Set(state.calls.filter(row => skipRecentDays && Date.parse(row.createdAt) > Date.now() - skipRecentDays * 86400000).map(row => row.contactId));
+  const recent = recentlyCalledContacts(state.calls,skipRecentDays);
   const contactIds = new Set<string>();
   const variablesById:Record<string,Record<string,string>>={};
   for (const raw of data.contacts) {
@@ -195,9 +199,12 @@ function updateCampaign(state: Workspace, type: string, data: Record<string, unk
   const taken=new Set(due.map(job=>job.contactId));
   const remaining=queue.filter(job=>!taken.has(job.contactId));
   const fresh=campaign.pending.splice(0,available-due.length).map(contactId=>({contactId,attempt:0}));
+  const recent=recentlyCalledContacts(state.calls,fresh.length ? campaign.skipRecentDays : 0,now);
+  const campaignAttempts=recent.size ? new Set(state.calls.filter(call=>call.campaignId===campaign.id).map(call=>call.contactId)) : undefined;
   for (const job of [...due,...fresh]) {
     const contact = findItem(state.contacts, job.contactId, "Contact");
-    if (!contact.dnd) {
+    const skipRecent=job.attempt===0 && recent.has(contact.id) && !campaignAttempts?.has(contact.id);
+    if (!contact.dnd && !skipRecent) {
       placeCall(state, agent, contact, "outbound", "campaign", undefined, campaign.id, campaign.variables?.[contact.id]);
       const delay=campaign.retryDelays?.[job.attempt];
       if (state.calls[0].outcome==="no-answer" && delay) {

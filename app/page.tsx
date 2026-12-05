@@ -10,16 +10,18 @@ import { HeroSample } from "../components/public/HeroSample";
 const questions=[
   ["How can I try a call?", "Describe a task in the agent builder, then create an account or enter a demo workspace. Save the agent and start a simulated call to see the transcript and outcome."],
   ["Which languages are available?", "You can choose Hindi, English, Tamil, Telugu, Kannada, Malayalam, or Marathi. The voice library includes an opening line in each language."],
-  ["Can I use a spreadsheet of contacts?", "Yes. Create a campaign in your workspace and upload a CSV or enter contacts directly. Review the results in Conversations."],
+  ["Can I use a spreadsheet of contacts?", "Yes. Upload a CSV to rehearse a campaign, then review which contacts were reached in the simulation and what follow-up was suggested."],
+  ["How do I try a real call?", "The live pilot lets approved operators call a consenting test number. Contact us to discuss setup for your business."],
   ["Will the demo call a real phone?", "Calls in the demo are simulations. You can test agent briefs, incoming calls, campaign lists, and outcomes without contacting anyone."],
 ];
 
 export default function Home() {
-  return <div className="bd-public"><SiteHeader/><main>
+  return <div className="bd-public"><SiteHeader/><main id="main-content" tabIndex={-1}>
     <section className="tp-hero"><div className="bd-container">
       <div className="tp-hero-intro"><div className="tp-hero-title"><Link href="/languages" className="tp-greeting"><Globe2 size={14}/><span>7 languages</span><span className="tp-greeting-word" lang="hi">नमस्ते</span><ArrowRight size={12}/></Link>
-      <h1>AI calling for your business.</h1>
-      <p className="tp-hero-lead">Voice agents that <em>speak your language.</em></p></div><HeroSample/></div>
+      <h1>Follow up in your customer’s language.</h1>
+      <p className="tp-hero-lead">Try a voice agent for enquiries, reminders, or callbacks. See what the customer said and what to do next.</p>
+      <a className="bd-btn bd-btn-primary tp-hero-start" href="#builder">Try a free practice call <ArrowRight size={16}/></a></div><HeroSample/></div>
       <div className="tp-channel-strip">{channelLinks.map(({href,title,detail,icon:Icon})=><Link key={href} href={href}><span className="tp-channel-icon"><Icon size={18}/></span><span><strong>{title}</strong><small>{detail}</small></span></Link>)}</div>
       <BriefBuilder/>
       <div className="tp-hero-foot"><span><Check size={15}/> Free demo workspace</span><i/>No card needed<i/>Simulated calls</div>
@@ -28,7 +30,7 @@ export default function Home() {
     <VoiceGallery/>
     <PlatformDetails/>
     <section className="tp-pricing-band"><div className="bd-container tp-section"><div className="tp-heading-copy"><p className="tp-kicker"><SlidersHorizontal size={15}/> Pricing</p><h2>Plan for your <em>call volume.</em></h2><p>Estimate talk time, compare voice tiers, and explore channel costs.</p></div><Link className="bd-btn bd-btn-light" href="/pricing">Explore pricing <ArrowRight size={16}/></Link></div></section>
-    <section className="bd-container tp-section tp-faq"><div className="tp-heading-copy"><p className="tp-kicker"><Headphones size={15}/> Getting started</p><h2>Your first <em>few calls.</em></h2></div><div>{questions.map(([q,a])=><details key={q}><summary>{q}<ChevronDown size={17}/></summary><p>{a}</p></details>)}</div></section>
+    <section className="bd-container tp-section tp-faq"><div className="tp-heading-copy"><p className="tp-kicker"><Headphones size={15}/> Getting started</p><h2>Your first <em>few calls.</em></h2><Link className="tp-text-link" href="/contact">Ask about a live pilot <ArrowRight size={16}/></Link></div><div>{questions.map(([q,a])=><details key={q}><summary>{q}<ChevronDown size={17}/></summary><p>{a}</p></details>)}</div></section>
     <section className="tp-bottom-cta"><div className="bd-container"><AudioLines size={28}/><h2>Give your agent its first brief.</h2><a href="#builder" className="bd-btn bd-btn-primary">Create an agent <ArrowRight size={16}/></a></div></section>
   </main><SiteFooter/></div>;
 }

@@ -71,6 +71,15 @@ test("lead intake deduplicates explicit retries and rotates secret", () => {
   assert.equal(w.calls.length,1); assert.equal(w.contacts.length,1);
   const secret=w.leadSecret; mutate(w,{type:"integration.rotate"}); assert.notEqual(w.leadSecret,secret);
 });
+test("lead intake can return an existing receipt after its agent is removed", () => {
+  const w=sample(), agent=w.agents[0], data={name:"Ira",phone:"9000000003"};
+  const call=intake(w,agent.id,data,"batch-42");
+  mutate(w,{type:"agent.delete",id:agent.id});
+  assert.equal(intake(w,agent.id,data,"batch-42").id,call.id);
+  assert.throws(()=>intake(w,agent.id,{...data,name:"Another"},"batch-42"),/different contact data/);
+  assert.throws(()=>intake(w,agent.id,data,"new-request"),/Agent was not found/);
+  assert.equal(w.calls.length,1);
+});
 test("a later lead retains custom contact fields when it supplies a source or a different field", () => {
   const w=sample(), agent=w.agents[0], contact={name:"Ira",phone:"9000000003"};
   mutate(w,{...agent,type:"agent.save",brief:"Call about {area} and {project} from {source}."});
@@ -104,6 +113,24 @@ test("campaigns deduplicate contacts, filter recent and do-not-call, pause, step
     while(c.pending.length) mutate(w,{type:"campaign.step",id:c.id});
     assert.equal(w.calls.filter(call=>call.campaignId===c.id).length,10+unanswered);
   }
+});
+test("a saved campaign skips newly contacted leads while allowing explicitly retried calls", () => {
+  const w=sample(), agentId=w.agents[0].id;
+  const recent={name:"Contacted after import",phone:"9000000099"};
+  const retryContact=Array.from({length:300},(_,i)=>({name:"Retry contact",phone:"+919000009"+String(i).padStart(3,"0")}))
+    .find(contact=>createHash("sha256").update(contact.phone+agentId+":0").digest()[0]%4===3);
+  assert(retryContact);
+  mutate(w,{type:"campaign.create",agentId,name:"Saved contacts",channels:2,skipRecentDays:5,contacts:[recent,retryContact]});
+  const campaign=w.campaigns[0];
+  mutate(w,{type:"call.test",agentId,...recent,direction:"outbound",scenario:"interested"});
+  mutate(w,{type:"campaign.start",id:campaign.id});
+  mutate(w,{type:"campaign.step",id:campaign.id});
+  assert.equal(campaign.status,"completed");
+  assert.equal(campaign.completed,2);
+  assert.deepEqual(w.calls.filter(call=>call.campaignId===campaign.id).map(call=>call.phone),[retryContact.phone]);
+  mutate(w,{type:"campaign.retry",id:campaign.id});
+  mutate(w,{type:"campaign.step",id:campaign.id});
+  assert.deepEqual(w.calls.filter(call=>call.campaignId===campaign.id).map(call=>call.phone),[retryContact.phone,retryContact.phone]);
 });
 test("live gateway requires explicit opt-in and yields a queued receipt only", async () => {
   const job={requestId:"sample-001",agentId:"sample-agent",language:"Hindi" as const,brief:"Arrange a visit.",contactName:"Sample",phone:"9000000000"};

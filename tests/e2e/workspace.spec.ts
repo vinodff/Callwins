@@ -26,8 +26,8 @@ test("takes a public brief through an outbound test and exports its conversation
   await editor.getByLabel("Agent name").fill("Asha’s property desk");
   await editor.getByRole("button",{name:"Create agent"}).click();
   await expect(editor).toBeHidden();
-  await page.getByRole("button",{name:"Test call"}).click();
-  const call=page.getByRole("dialog",{name:"Test call"});
+  await page.getByRole("button",{name:"Practice call",exact:true}).click();
+  const call=page.getByRole("dialog",{name:"Practice call"});
   await call.getByLabel("Phone number").fill("12");
   await call.getByRole("button",{name:"Run simulation"}).click();
   await expect(call.getByRole("alert")).toBeVisible();

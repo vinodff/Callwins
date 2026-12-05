@@ -1,19 +1,53 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { ArrowDownLeft, ArrowUpRight, ChevronRight, Download, Square, Volume2 } from "lucide-react";
 import { outcomes, type Call, type Direction, type LiveCallView } from "../../lib/types";
 import { Button, downloadCsv, duration, Empty, Heading, InlineLink, Modal, outcomeLabel, timeStamp, type PanelProps } from "./ui";
 import { matchesContactSearch, SearchBox } from "./Records";
 import { LiveHistory, liveStatusLabel } from "./LiveCalls";
+import { api, messageOf } from "./http";
+
+function setConversationParam(key:"call" | "live" | "campaign",value:string) {
+  const url=new URL(window.location.href);
+  if (key!=="campaign") {
+    url.searchParams.delete("call");
+    url.searchParams.delete("live");
+  }
+  if (value) url.searchParams.set(key,value);
+  else url.searchParams.delete(key);
+  window.history.replaceState(null,"",url);
+}
 
 export function Calls({ data,liveEnabled }: PanelProps & {liveEnabled:boolean}) {
+  const params=useSearchParams();
   const [search,setSearch] = useState("");
   const [outcome,setOutcome] = useState("");
   const [direction,setDirection] = useState<Direction | "">("");
-  const [campaign,setCampaign] = useState("");
-  const [detail,setDetail] = useState("");
   const [liveCalls,setLiveCalls] = useState<LiveCallView[]>([]);
-  useEffect(() => { const p = new URLSearchParams(window.location.search); setDetail(p.get("call") || ""); setCampaign(p.get("campaign") || ""); }, []);
+  const [historyLoading,setHistoryLoading]=useState(true);
+  const [historyError,setHistoryError]=useState("");
+  const [historyAttempt,setHistoryAttempt]=useState(0);
+  useEffect(()=>{
+    let current=true;
+    void api<{calls:LiveCallView[]}>("/api/live").then(result=>{
+      if (current) setLiveCalls(result.calls);
+    }).catch(error=>{
+      if (current) setHistoryError(messageOf(error));
+    }).finally(()=>{
+      if (current) setHistoryLoading(false);
+    });
+    return ()=>{current=false;};
+  },[historyAttempt]);
+  function loadHistory() {
+    setHistoryLoading(true);
+    setHistoryError("");
+    setHistoryAttempt(attempt=>attempt+1);
+  }
+  const campaign=params.get("campaign") || "";
+  const detail=params.get("call") || "";
+  const liveDetail=detail ? "" : params.get("live") || "";
+  const setDetail=(id:string)=>setConversationParam("call",id);
   const query=search.trim().toLowerCase();
   const activeCampaign=data.campaigns.some(c=>c.id===campaign) ? campaign : "";
   const matchesText = (call:Call | LiveCallView,extra:string) => matchesContactSearch(call.name,call.phone,query) || `${call.agentName} ${call.summary || ""} ${extra}`.toLowerCase().includes(query) || call.transcript.some(line=>line.text.toLowerCase().includes(query));
@@ -22,6 +56,13 @@ export function Calls({ data,liveEnabled }: PanelProps & {liveEnabled:boolean}) 
   const call = data.calls.find(c => c.id === detail);
   const hasResults=filtered.length>0 || visibleLive.length>0;
   const hasHistory=data.calls.length>0 || liveCalls.length>0;
+  const filteredView=!!(search || outcome || direction || activeCampaign);
+  function clearFilters() {
+    setSearch("");
+    setOutcome("");
+    setDirection("");
+    setConversationParam("campaign","");
+  }
   function exportFile() {
     const transcript=(c:Call | LiveCallView)=>c.transcript.map(line=>`${line.speaker}: ${line.text}`).join("\n");
     const rows=[
@@ -32,10 +73,13 @@ export function Calls({ data,liveEnabled }: PanelProps & {liveEnabled:boolean}) 
   }
   return <><Heading title="Conversations" detail="Find live calls and simulations, read transcripts, and export results."><Button secondary disabled={!hasResults} onClick={exportFile}><Download size={16}/>Export CSV</Button></Heading>
     <div className="bd-box"><div className="bd-tools"><SearchBox value={search} onChange={setSearch} placeholder="Search conversations"/><select aria-label="Filter by outcome" value={outcome} onChange={e => setOutcome(e.target.value)}><option value="">All results</option><optgroup label="Simulation outcomes">{outcomes.map(o => <option key={o} value={o}>{outcomeLabel[o]}</option>)}</optgroup>{(liveEnabled || liveCalls.length>0) && <optgroup label="Live call status">{Object.entries(liveStatusLabel).map(([value,label])=><option key={value} value={`live:${value}`}>{label}</option>)}</optgroup>}</select><select aria-label="Filter by direction" value={direction} onChange={e => setDirection(e.target.value as Direction | "")}><option value="">All directions</option><option value="inbound">Inbound</option><option value="outbound">Outbound</option></select>
-    {data.campaigns.length > 0 && <select aria-label="Filter by campaign" value={activeCampaign} onChange={e => setCampaign(e.target.value)}><option value="">All campaigns</option>{data.campaigns.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select>}</div></div>
-    <LiveHistory enabled={liveEnabled} calls={liveCalls} visibleCalls={visibleLive} setCalls={setLiveCalls}/>
+    {data.campaigns.length > 0 && <select aria-label="Filter by campaign" value={activeCampaign} onChange={e => setConversationParam("campaign",e.target.value)}><option value="">All campaigns</option>{data.campaigns.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select>}
+    {filteredView && <button type="button" className="bd-textlink" onClick={clearFilters}>Clear filters</button>}</div></div>
+    {historyLoading && <p className="bd-form-note" role="status">Loading live calls…</p>}
+    {historyError && <div className="bd-alert" role="alert">{historyError} <button type="button" className="bd-textlink" onClick={loadHistory}>Retry loading live calls</button></div>}
+    <LiveHistory enabled={liveEnabled} calls={liveCalls} visibleCalls={visibleLive} setCalls={setLiveCalls} detail={liveDetail} selectDetail={id=>setConversationParam("live",id)}/>
     {filtered.length>0 && <><h2 className="bd-simulation-heading">Simulated conversations</h2><div className="bd-box bd-table-scroll"><table className="bd-table"><thead><tr><th>Contact</th><th>Agent</th><th>Outcome</th><th>Duration</th><th>Time</th><th><span className="bd-sr">Details</span></th></tr></thead><tbody>{filtered.map(c => <tr key={c.id}><td><button className="bd-record" onClick={() => setDetail(c.id)}><span className="bd-avatar">{c.direction === "inbound" ? <ArrowDownLeft size={16}/> : <ArrowUpRight size={16}/>}</span><span><b>{c.name}</b><small>{c.phone}</small></span></button></td><td>{c.agentName}</td><td><span className={"bd-pill "+c.outcome}>{outcomeLabel[c.outcome]}</span></td><td>{duration(c.duration)}</td><td>{timeStamp(c.createdAt)}</td><td><button className="bd-icon" aria-label={"View conversation with " + c.name} onClick={() => setDetail(c.id)}><ChevronRight size={16}/></button></td></tr>)}</tbody></table></div></>}
-    {!hasResults && <div className="bd-box"><Empty title={hasHistory ? "No matching conversations" : "No conversations yet"} detail={hasHistory ? "Change a filter or search for another contact." : "Run a test call or start a campaign to see the results here."} action={!hasHistory && <InlineLink href="/workspace/agents">Open voice agents</InlineLink>}/></div>}
+    {!hasResults && !historyLoading && !historyError && <div className="bd-box"><Empty title={hasHistory ? "No matching conversations" : "No conversations yet"} detail={hasHistory ? "Change a filter or search for another contact." : "Run a practice call or start a campaign to see the results here."} action={hasHistory && filteredView ? <Button secondary onClick={clearFilters}>Show all conversations</Button> : !hasHistory && <InlineLink href="/workspace/agents">Open voice agents</InlineLink>}/></div>}
     {call && <Modal title="Conversation details" close={() => setDetail("")}><CallDetail c={call} previous={id => setDetail(id)}/></Modal>}</>;
 }
 function CallDetail({ c, previous }: { c: Call; previous: (id:string)=>void }) {

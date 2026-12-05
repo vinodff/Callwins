@@ -73,7 +73,8 @@ export function summarizeLiveUsage(
       agent.latest=created;
     }
     const completed=call.status==="completed";
-    const connectedSeconds=Number.isSafeInteger(call.duration) && call.duration>0 ? call.duration : 0;
+    const connectedSeconds=(call.status==="connected" || completed || call.status==="failed") &&
+      Number.isSafeInteger(call.duration) && call.duration>0 ? call.duration : 0;
     for (const counts of [totals,row,agent]) {
       counts.calls++;
       counts.completed+=Number(completed);

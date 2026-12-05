@@ -1,0 +1,71 @@
+.nextStep {
+  gap: clamp(22px, 4vw, 56px);
+  align-items: center;
+}
+
+.nextStep h2 {
+  margin-top: 0;
+}
+
+.action {
+  margin-top: 18px;
+  min-height: 44px;
+  background: #f4e7fe;
+  color: #432b56;
+  white-space: normal;
+}
+
+.action:hover {
+  background: #fff;
+}
+
+.steps {
+  flex: 0 0 auto;
+  display: grid;
+  gap: 6px;
+  min-width: 185px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.steps li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  color: #ebd9f6;
+}
+
+.steps [aria-current="step"] {
+  background: #4c365d;
+  color: #fff;
+  font-weight: 650;
+}
+
+.stepNumber {
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  display: inline-grid;
+  place-items: center;
+  border: 1px solid #b08fca;
+  border-radius: 50%;
+  font-size: 12px;
+}
+
+:global(.bd-root) .liveUsage {
+  margin-top: 12px;
+}
+
+@media (max-width: 650px) {
+  .nextStep {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .steps {
+    min-width: 0;
+  }
+}

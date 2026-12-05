@@ -286,8 +286,15 @@ export function createGateway(config: Config, speech: SpeechProvider, carrierFet
       const cause = [payload.HangupCause,payload.CallStatus].join(" ").toLowerCase().replaceAll("_","-");
       const durationRaw = payload.Duration;
       const seconds = String(durationRaw ?? "").match(/^\d+$/) ? Math.min(Number(durationRaw),86400) : undefined;
-      const status: Status = /busy/.test(cause) ? "busy" : /no-answer|no-user-responding|originator-cancel|timeout/.test(cause) ? "no-answer" : /fail|reject|error|unallocated|unavailable|invalid/.test(cause) ? "failed" : latest.connected || (seconds ?? 0)>0 ? "completed" : "failed";
-      finish(job.id,status,"Carrier reported " + status + ".",seconds);
+      const busy=/busy/.test(cause);
+      const unanswered=/no-answer|no-user-responding|originator-cancel|timeout/.test(cause);
+      let status:Status;
+      if (!latest.connected && busy) status="busy";
+      else if (!latest.connected && unanswered) status="no-answer";
+      else if (busy || unanswered || /fail|reject|error|unallocated|unavailable|invalid/.test(cause)) status="failed";
+      else status=latest.connected || (seconds ?? 0)>0 ? "completed" : "failed";
+      const connectedSeconds=status==="busy" || status==="no-answer" ? 0 : seconds;
+      finish(job.id,status,"Carrier reported " + status + ".",connectedSeconds);
       if (seconds!==undefined && latest.status==="failed") db.prepare("UPDATE jobs SET duration=? WHERE id=? AND id IN (SELECT job_id FROM disconnecting)").run(seconds,job.id);
       db.prepare("DELETE FROM disconnecting WHERE job_id=?").run(job.id);
       sockets.get(job.id)?.close();

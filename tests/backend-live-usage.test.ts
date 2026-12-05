@@ -30,7 +30,7 @@ test("live usage includes calendar days in India, validates ranges, and omits pr
     liveCall({createdAt:"2026-12-04T19:00:01Z",duration:900}),
     liveCall({agentId:undefined as unknown as string,agentName:undefined as unknown as string,duration:900}),
     liveCall({id:"boundary",createdAt:"2026-11-28T18:30:00Z",agentName:"Before rename",status:"failed",duration:7}),
-    liveCall({id:"prior-day",createdAt:"2026-12-04T18:29:59Z",agentId:"agent-2",agentName:"Agent Bob",status:"no-answer",duration:0}),
+    liveCall({id:"prior-day",createdAt:"2026-12-04T18:29:59Z",agentId:"agent-2",agentName:"Agent Bob",status:"no-answer",duration:24}),
     liveCall({id:"unconfirmed",status:"unconfirmed",duration:0,gatewayId:undefined,gatewayProof:undefined}),
     knownCharge,
     knownCharge,
