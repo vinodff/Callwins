@@ -1,14 +1,16 @@
 import { randomUUID } from "node:crypto";
-import type { Call, LiveCall, PropertyFollowUp, Workspace } from "./types";
+import type { Call, LiveCall, PropertyFollowUp, PropertyVisitSlot, Workspace } from "./types";
 
 type PropertyResult=Omit<PropertyFollowUp,"id"|"status"|"updatedAt">;
 
 function upsertFollowUp(state:Workspace,result:PropertyResult) {
   const followUps=state.propertyFollowUps ??= [];
-  const previous=followUps.find(row=>(row.source==="practice")===(result.source==="practice") && row.agentId===result.agentId && row.phone===result.phone &&
-    row.projectName===result.projectName && row.projectLocation===result.projectLocation && (row.status==="open" || row.status==="callback"));
   const replay=result.sourceCallId && followUps.find(row=>row.source===result.source && row.sourceCallId===result.sourceCallId);
   if (replay) return replay;
+  const matching=followUps.filter(row=>(row.source==="practice")===(result.source==="practice") && row.agentId===result.agentId && row.phone===result.phone &&
+    row.projectName===result.projectName && row.projectLocation===result.projectLocation);
+  const previous=(result.source==="live" ? matching.find(row=>row.status==="booked") : undefined) ??
+    matching.find(row=>row.status==="open" || row.status==="callback");
   if (previous) {
     if (result.source==="enquiry") {
       previous.enquiryAt ??= result.enquiryAt;
@@ -23,7 +25,7 @@ function upsertFollowUp(state:Workspace,result:PropertyResult) {
     previous.notes=result.notes;
     previous.outcome=result.outcome;
     previous.details={...previous.details,...result.details};
-    if (result.details?.optOut) {
+    if (result.details?.optOut && previous.status!=="booked") {
       previous.status="closed";
       delete previous.callbackAt;
     }
@@ -69,4 +71,12 @@ export function contactHasOptedOut(state:Workspace,phone:string) {
   if (contact) return contact.dnd;
   return state.propertyFollowUps?.some(row=>row.source!=="practice" && row.phone===phone && row.details?.optOut)===true ||
     state.shopRequests?.some(row=>row.source!=="practice" && row.phone===phone && row.status==="opted-out")===true;
+}
+
+export function isAvailablePropertyVisitSlot(state:Workspace,followUp:PropertyFollowUp,slot:PropertyVisitSlot,now=Date.now()) {
+  const startsAt=Date.parse(slot.startsAt);
+  const sameProject=(!slot.projectName || slot.projectName===followUp.projectName) && (!slot.projectLocation || slot.projectLocation===followUp.projectLocation);
+  return slot.agentId===followUp.agentId && sameProject && startsAt>now && new Date(startsAt).toISOString()===slot.startsAt &&
+    !(state.propertyFollowUps ?? []).some(row=>row.id!==followUp.id &&
+    (row.source==="practice")===(followUp.source==="practice") && row.visitSlotId===slot.id && (row.status==="booked" || row.status==="attended"));
 }

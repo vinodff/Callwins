@@ -4,6 +4,7 @@ export const shopIntentInstructions = `Classify only the latest customer turn fo
 
 hours, address, services, priceNotes: the caller asks for the shop's opening hours, address, general services or general prices. Specific quotes, stock, refunds, policies and service appointments are "unknown".
 identity: the caller asks who is calling or whether this is a person.
+purpose: the caller asks why the business called and asks no more specific question. If they also ask about a fact such as price or what the service does, use that specific intent.
 offerQuestion: the latest turn asks about a discount, promotion or special offer. For example “ఏమైనా డిస్కౌంట్ ఉందా?” or “क्या अभी कोई डिस्काउंट है?” This takes priority over an earlier price concern and over general pricing.
 priceConcern: the latest turn says the price is high without asking a more specific question, asking for a discount, or declining.
 callbackOffer: the caller wants help from the shop, or answers the question about what they need after a price concern.
@@ -12,7 +13,7 @@ callbackNoted: the caller explicitly wants a callback and has said when. Look at
 busy: the caller says they are busy and has not asked to be called back.
 goodbye: the caller clearly declines the offer, declines a callback, asks to stop, or says goodbye.
 unknown: the caller asks about an unverified detail or the answer needs an actual decision from the shop.
-listen: use only for a greeting, agreement to talk now, or asking why you called.`;
+listen: use only for a greeting or agreement to talk now.`;
 
 type FactKey=Exclude<keyof ShopFacts,"name">;
 type ReplyKey="listen"|"priceConcern"|"callbackOffer"|"callbackTime"|"callbackNoted"|"busy"|"goodbye"|"unknown";
@@ -93,6 +94,17 @@ export function clearShopPriceQuestion(input:string) {
       /^(?:how much (?:is it|does it cost)|what(?:'s| is) the price)(?: please)?$/u.test(text)) return "priceNotes";
 }
 
+export function calledForReason(input:string) {
+  const text=input.normalize("NFC").toLowerCase().replace(/[\u200c\u200d]/gu,"");
+  return /^[^.!?।]*(?:why (?:did you call|are you calling)|क्यों (?:फ़ोन|फोन|कॉल) किया|ఎందుకు (?:ఫోన్|కాల్) (?:చేసావు|చేశావు|చేశారు|చేసారు)(?: చెప్పు| చెప్పండి)?)[.!?।\s]*$/u.test(text);
+}
+
+const callPurpose:Partial<Record<Language,(name:string)=>string>>={
+  English:name=>`I’m calling from ${name} to answer questions about what we offer. What would you like to know?`,
+  Hindi:name=>`${name} की तरफ़ से फ़ोन किया है। प्रोडक्ट या प्लान के बारे में कुछ जानना चाहेंगे?`,
+  Telugu:name=>`${name} నుంచి కాల్ చేశానండి. మా సర్వీస్ ఎలా పనిచేస్తుందో లేదా ప్లాన్స్ గురించి ఏమైనా అడగాలా?`,
+};
+
 function spokenMinutePacks(notes:string,language:Language) {
   if (language!=="Telugu" && language!=="Hindi") return;
   // Use a short local-language list only for an unqualified, explicitly one-time price sentence.
@@ -114,6 +126,7 @@ export function groundedShopReply(language:Language,shop:ShopFacts,modelOutput:s
   let intent:unknown=verifiedIntent;
   if (!intent) try { intent=JSON.parse(modelOutput)?.intent; } catch { return copy.reply.unknown; }
   if (intent==="identity") return copy.identity(shop.name);
+  if (intent==="purpose") return callPurpose[language]?.(shop.name) ?? copy.reply.listen;
   if (intent==="offerQuestion") return copy.reply.unknown;
   if (intent==="priceNotes" && shop.priceNotes) {
     const packPrices=spokenMinutePacks(shop.priceNotes,language);

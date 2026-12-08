@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { canonicalPhone } from "./phone";
 import { languages, outcomes, propertyFollowUpStatuses, shopKinds, shopLanguages, shopScenarios, type Agent, type Campaign, type Contact, type Direction, type Outcome, type Profile, type ShopRequest, type Workspace } from "./types";
-import { contactHasOptedOut, recordPracticePropertyFollowUp, recordPropertyEnquiry } from "./property";
+import { contactHasOptedOut, isAvailablePropertyVisitSlot, recordPracticePropertyFollowUp, recordPropertyEnquiry } from "./property";
 import { readPropertyProject } from "./property-data";
 import { readShopFacts, shopFactLimits } from "./shop-facts";
 import { buildShopPractice } from "./shop-practice";
@@ -289,9 +289,7 @@ function updatePropertyFollowUp(state:Workspace,data:Record<string,unknown>) {
   if (optedOut && status!=="closed" && status!=="attended") throw new ApiError("The caller asked to stop. Close the follow-up to release the booking.",409);
   if (status==="booked") {
     const slot=findItem(state.propertyVisitSlots ?? [],data.visitSlotId,"Visit slot");
-    const sameProject=(!slot.projectName || slot.projectName===followUp.projectName) && (!slot.projectLocation || slot.projectLocation===followUp.projectLocation);
-    if (slot.agentId!==followUp.agentId || !sameProject || Date.parse(slot.startsAt)<=Date.now() || all.some(row=>row.id!==followUp.id &&
-      (row.source==="practice")===(followUp.source==="practice") && row.visitSlotId===slot.id && (row.status==="booked" || row.status==="attended"))) {
+    if (!isAvailablePropertyVisitSlot(state,followUp,slot)) {
       throw new ApiError("That slot is no longer available for this follow-up. Choose another time.",409);
     }
     followUp.visitSlotId=slot.id;

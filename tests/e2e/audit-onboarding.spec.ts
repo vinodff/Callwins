@@ -1,5 +1,53 @@
 import { expect, test } from "@playwright/test";
 
+test("WhatsApp signup code and welcome choice bind to the current account details", async ({page}) => {
+  const email="whatsapp-signup@example.test";
+  const password="fixture-password-654";
+  let codeRequests=0;
+  let signupRequests=0;
+  await page.route("**/api/auth/me", route=>route.fulfill({json:{user:null,capabilities:{google:true,recovery:true,whatsappSignup:true}}}));
+  await page.route("**/api/auth/signup-code", route=>{
+    codeRequests++;
+    expect(route.request().postDataJSON()).toEqual({email,phone:codeRequests===1 ? "+919876543210" : "+919876543211"});
+    return route.fulfill({json:{challengeId:"fixture-code-"+codeRequests}});
+  });
+  await page.route("**/api/auth/signup", route=>{
+    signupRequests++;
+    expect(route.request().postDataJSON()).toEqual({
+      name:"Asha", email, password, phone:"+919876543211", challengeId:"fixture-code-2", otp:"001234", whatsappWelcome:true
+    });
+    return route.fulfill({json:{user:null,message:"Check your email to confirm your account."}});
+  });
+
+  await page.goto("/signup");
+  const phone=page.getByLabel("WhatsApp phone number");
+  const create=page.getByRole("button",{name:"Create account",exact:true});
+  await expect(phone).toBeVisible();
+  await expect(create).toBeDisabled();
+  await expect(page.getByRole("button",{name:"Continue with Google"})).toHaveCount(0);
+  await page.getByLabel("Your name").fill("Asha");
+  await page.getByLabel("Email address").fill(email);
+  await page.getByLabel("Password").fill(password);
+  await phone.fill("9876543210");
+  const send=page.getByRole("button",{name:"Send code on WhatsApp"});
+  await send.click();
+  const code=page.getByLabel("Verification code");
+  await expect(code).toBeFocused();
+  await code.fill("001234");
+  await expect(create).toBeEnabled();
+  await phone.fill("9876543211");
+  await expect(code).toHaveCount(0);
+  await expect(create).toBeDisabled();
+  await send.click();
+  await expect(code).toBeFocused();
+  await code.fill("001234");
+  await page.getByRole("checkbox",{name:"Send me an account confirmation on WhatsApp."}).check();
+  await create.click();
+  await expect(page.getByRole("status")).toContainText("Check your email");
+  expect(codeRequests).toBe(2);
+  expect(signupRequests).toBe(1);
+});
+
 test("a private brief survives email confirmation in another tab for the matching account", async ({page,context}) => {
   const email=`confirmed-draft-${crypto.randomUUID()}@example.test`;
   const otherEmail=`other-draft-${crypto.randomUUID()}@example.test`;

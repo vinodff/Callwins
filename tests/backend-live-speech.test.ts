@@ -3,8 +3,18 @@ import { EventEmitter } from "node:events";
 import { test } from "node:test";
 import WebSocket from "ws";
 import { createSpeechProvider } from "../lib-live/speech";
-import { openingLine, refusalGoodbye } from "../lib-live/conversation-style";
+import { openingLine, readCallLanguageRequest, refusalGoodbye } from "../lib-live/conversation-style";
 import { clearShopPriceQuestion } from "../lib-live/shop-dialogue";
+
+test("explicit language requests match the caller’s preference and avoid incidental mentions",()=>{
+  assert.deepEqual(readCallLanguageRequest("मुझे हिंदी नहीं आती है, मुझे केवल तेलुगु आती है।"),{language:"Telugu",continuation:""});
+  assert.equal(readCallLanguageRequest("Can you speak English?")?.language,"English");
+  assert.equal(readCallLanguageRequest("నాకు తెలుగు మాత్రమే వచ్చు.")?.language,"Telugu");
+  assert.equal(readCallLanguageRequest("मुझे तेलुगु में बात करनी है")?.language,"Telugu");
+  assert.equal(readCallLanguageRequest("హిందీలో మాట్లాడండి.")?.language,"Hindi");
+  assert.equal(readCallLanguageRequest("I don't speak Telugu."),undefined);
+  assert.deepEqual(readCallLanguageRequest("తెలుగులో మాట్లాడండి, ధర ఎంత?"),{language:"Telugu",continuation:"ధర ఎంత?"});
+});
 
 test("only clear refusals choose a localized goodbye",()=>{
   assert.equal(refusalGoodbye("English","Please don't call me again."),"All right. Thanks for your time.");
@@ -175,6 +185,20 @@ test("a direct price question uses the approved minute packs in the caller’s l
   for (const question of ["డిస్కౌంట్ రేటు ఎంత?", "स्टूडेंट ऑफ़र के दाम क्या हैं?", "What is the student price?"]) {
     assert.equal(clearShopPriceQuestion(question),undefined);
   }
+});
+
+test("a standalone call purpose question answers directly and a follow-on pricing question keeps its intent",async()=>{
+  const shop={name:"InterviewWin example",services:"Interview practice",priceNotes:"One-time packs cost ₹199 for 20 minutes, ₹499 for 60 minutes and ₹999 for 150 minutes.",hours:"",address:""};
+  let classifications=0;
+  const provider=createSpeechProvider({env,fetch:async()=>{
+    classifications++;
+    return Response.json({choices:[{message:{content:JSON.stringify({intent:"priceNotes"})}}]});
+  }});
+  const reply=(content:string)=>provider.reply({language:"Telugu",brief:"",history:[{role:"user",content}],context:{shop}},AbortSignal.timeout(1000));
+  assert.match(await reply("కాదు అసలు నువ్వు నాకు ఎందుకు ఫోన్ చేసావు చెప్పు."),/InterviewWin example నుంచి కాల్ చేశానండి/);
+  assert.equal(classifications,0);
+  assert.match(await reply("ఎందుకు ఫోన్ చేశారు? ధర ఎంత?"),/20 నిమిషాలకి 199 రూపాయలు/);
+  assert.equal(classifications,1);
 });
 
 test("Cartesia streams raw 8 kHz mu-law with per-language voice and propagates interruption",async()=>{

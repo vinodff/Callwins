@@ -7,6 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { WebSocket } from "ws";
+import type { Language } from "../lib/types";
+import type { CallFollowupRequest, RunCallFollowup } from "../lib-live/call-followup";
 import { createGateway } from "../lib-live/gateway";
 import type { RecognitionCallbacks, SpeechProvider } from "../lib-live/speech";
 
@@ -19,25 +21,25 @@ const secondCaller="+919000000012";
 const review={summary:"The contact asked for the appointment time.",nextStep:"Confirm a time.",outcome:"callback" as const};
 const property={name:"Example Heights",location:"Kompally",priceGuide:"From ₹75 lakh",details:"2 BHK homes",visitNotes:"Sales team confirms visit times"};
 const propertyReview={...review,property:{callbackTime:"Saturday morning"}};
-async function start(database=":memory:", uncertain=false, inventory?:()=>Response | Promise<Response>) {
+async function start(database=":memory:", uncertain=false, inventory?:()=>Response | Promise<Response>, runFollowup?:RunCallFollowup) {
   const carrier:CarrierRequest[]=[];
-  const fixture:{callbacks?:RecognitionCallbacks;buffers:Buffer[];closed:boolean;prompts:string[];spoken:string[];context?:Parameters<SpeechProvider["reply"]>[0]["context"];replies?:ReadonlyMap<string,string>;reviews:number}={buffers:[],closed:false,prompts:[],spoken:[],reviews:0};
+  const fixture:{callbacks?:RecognitionCallbacks;buffers:Buffer[];closed:boolean;prompts:string[];spoken:string[];recognitionLanguages:Language[];speechLanguages:Language[];context?:Parameters<SpeechProvider["reply"]>[0]["context"];replies?:ReadonlyMap<string,string>;reviews:number}={buffers:[],closed:false,prompts:[],spoken:[],recognitionLanguages:[],speechLanguages:[],reviews:0};
   const speech: SpeechProvider={
-    openRecognition(_language,callbacks) {fixture.callbacks=callbacks; return {write:audio=>fixture.buffers.push(audio),close:()=>{fixture.closed=true;}};},
+    openRecognition(language,callbacks) {fixture.recognitionLanguages.push(language);fixture.callbacks=callbacks; return {write:audio=>fixture.buffers.push(audio),close:()=>{fixture.closed=true;}};},
     async reply({history,context}) {
       const prompt=history.at(-1)!.content;
       fixture.prompts.push(prompt);
       fixture.context=context;
       return fixture.replies?.get(prompt) ?? "Fixture response";
     },
-    async *synthesize(text) {fixture.spoken.push(text);yield Buffer.alloc(640,255);},
+    async *synthesize(text,language) {fixture.spoken.push(text);fixture.speechLanguages.push(language);yield Buffer.alloc(640,255);},
     async review(turns,context) {
       fixture.reviews++;
       assert.equal(turns.at(-1)?.text,"Please send me the time.");
       return context?.property ? propertyReview : review;
     },
   };
-  const gateway=createGateway({...config,database,enabledLanguages:["Telugu","Hindi"]},speech,async (url,options)=>{
+  const gateway=createGateway({...config,database,enabledLanguages:["Telugu","Hindi"],runFollowup},speech,async (url,options)=>{
     const address=new URL(String(url));
     if (address.pathname.endsWith("/numbers")) {
       assert.equal(address.searchParams.get("include_subaccounts"),"false");
@@ -255,6 +257,60 @@ test("carrier callbacks and bidirectional 8 kHz audio preserve the confirmed tra
     ws.terminate();
   } finally {await g.gateway.close();}
 });
+test("the gateway runs a follow-up only after its own confirmation prompt plays", {timeout:10_000},async () => {
+  const seen:CallFollowupRequest[]=[];
+  const g=await start(":memory:",false,undefined,async request=>{
+    seen.push(request);
+    return {status:"accepted"};
+  });
+  try {
+    const callInput={...input,followup:{token:"fixture.signature",whatsapp:true,visits:false}};
+    assert.equal((await g.submit(randomUUID(),callInput)).status,422);
+    const queued=await g.submit(randomUUID(),callInput,undefined,"/jobs/actions");
+    assert.equal(queued.status,202);
+    const xml=await (await g.webhook(g.carrier[0].answer_url)).text();
+    const target=xml.match(/<Stream[^>]*>([^<]+)<\/Stream>/)?.[1];
+    assert.ok(target);
+    const ws=new WebSocket(g.localUrl(target,true));
+    const events:{event:string;name:string}[]=[];
+    ws.on("message",raw=>events.push(JSON.parse(raw.toString())));
+    const waitForCheckpoint=async()=>{
+      for(let i=0;i<100;i++){
+        const event=events.find(event=>event.event==="checkpoint");
+        if(event){events.length=0;return event.name;}
+        await new Promise(resolve=>setTimeout(resolve,20));
+      }
+      throw Error("No playback checkpoint");
+    };
+    const acknowledge=async(name:string)=>{
+      const pong=once(ws,"pong",{signal:AbortSignal.timeout(1_000)});
+      ws.send(JSON.stringify({event:"playedStream",name}));
+      ws.ping();
+      await pong;
+    };
+    await once(ws,"open");
+    ws.send(JSON.stringify({event:"start",start:{streamId:randomUUID(),callId:carrierId,mediaFormat:{encoding:"audio/x-mulaw",sampleRate:8000}}}));
+    await acknowledge(await waitForCheckpoint());
+    const recognition=g.fixture.callbacks!;
+    recognition.onTranscript("WhatsApp me");
+    const interrupted=await waitForCheckpoint();
+    recognition.onSpeechStart();
+    await acknowledge(interrupted);
+    recognition.onTranscript("Yes, please");
+    await acknowledge(await waitForCheckpoint());
+    assert.equal(seen.length,0);
+    recognition.onTranscript("WhatsApp me");
+    await acknowledge(await waitForCheckpoint());
+    recognition.onTranscript("Yes please");
+    await acknowledge(await waitForCheckpoint());
+    assert.equal(seen.length,1);
+    assert.equal(seen[0].action,"whatsapp.send");
+    assert.equal(seen[0].token,callInput.followup.token);
+    assert.doesNotMatch(g.fixture.spoken.at(-1)!,/delivered/i);
+    ws.terminate();
+  } finally {await g.gateway.close();}
+});
+
 test("a clear refusal plays one goodbye, saves the caller's request and ends the carrier stream", {timeout:10000},async () => {
   const g=await start();
   try {
@@ -372,6 +428,54 @@ test("a Telugu then Hindi call clears an interrupted reply and recovers when no 
     } finally {await g.gateway.close();}
   }
 });
+test("a caller can switch from Hindi to Telugu and still end the call in either language",async () => {
+  const g=await start();
+  try {
+    const {id}=await (await g.submit(randomUUID())).json();
+    const xml=await (await g.webhook(g.carrier[0].answer_url)).text();
+    const target=xml.match(/<Stream[^>]*>([^<]+)<\/Stream>/)?.[1];
+    assert.ok(target);
+    const ws=new WebSocket(g.localUrl(target,true));
+    const callerRequest="मुझे हिंदी नहीं आती है, मुझे केवल तेलुगु आती है।";
+    const pricingQuestion="इसके दाम क्या हैं?";
+    const secondRequest="हिंदी में बात करें। "+pricingQuestion;
+    const refusal="మళ్లీ కాల్ చేయకండి. తెలుగులో మాట్లాడండి.";
+    const pricingReply="टीम आपको सही दाम बता सकती है।";
+    g.fixture.replies=new Map([[pricingQuestion,pricingReply]]);
+    let hindi:RecognitionCallbacks|undefined;
+    ws.on("message",raw=>{
+      const event=JSON.parse(raw.toString());
+      if (event.event!=="checkpoint") return;
+      ws.send(JSON.stringify({event:"playedStream",name:event.name}));
+      ws.ping();
+    });
+    ws.on("pong",()=>{
+      if (g.fixture.spoken.length===1) {
+        hindi=g.fixture.callbacks;
+        hindi!.onTranscript(callerRequest);
+      } else if (g.fixture.spoken.length===2) {
+        hindi!.onError(new Error("Old recognition stream closed"));
+        hindi!.onTranscript("Stale transcription");
+        g.fixture.callbacks!.onTranscript(secondRequest);
+      } else if (g.fixture.spoken.length===3) {
+        g.fixture.callbacks!.onTranscript(refusal);
+      }
+    });
+    await once(ws,"open");
+    const closed=once(ws,"close",{signal:AbortSignal.timeout(3000)});
+    ws.send(JSON.stringify({event:"start",start:{streamId:randomUUID(),callId:carrierId,mediaFormat:{encoding:"audio/x-mulaw",sampleRate:8000}}}));
+    await closed;
+    const call=await g.get(id);
+    assert.deepEqual(g.fixture.recognitionLanguages,["Hindi","Telugu","Hindi"]);
+    assert.deepEqual(g.fixture.speechLanguages,["Hindi","Telugu","Hindi","Hindi"]);
+    assert.match(g.fixture.spoken[1],/తెలుగులో మాట్లాడదాం/);
+    assert.equal(g.fixture.spoken[2],pricingReply);
+    assert.equal(g.fixture.spoken[3],"ठीक है, शुक्रिया।");
+    assert.deepEqual(call.transcript.filter(turn=>turn.speaker==="Contact").map(turn=>turn.text),[callerRequest,secondRequest,refusal]);
+    assert.deepEqual(g.fixture.prompts,[pricingQuestion]);
+  } finally {await g.gateway.close();}
+});
+
 test("a second unclear utterance ends the call after a localized goodbye",async () => {
   const g=await start();
   try {

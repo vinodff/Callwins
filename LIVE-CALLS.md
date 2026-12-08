@@ -66,6 +66,20 @@ Sign in to CallsWins and open **Voice agents → Place live test call** on an ag
 
 The outbound test pilot sends caller audio to Sarvam for transcription and agent replies to Cartesia for synthesis. CallsWins saves the call status and text transcript in the gateway database, then syncs them to the operator’s workspace. The shop’s incoming line uses the separate missed-call setup above.
 
+## Customer WhatsApp and site visits
+
+Set `TAALPOST_CALL_ACTIONS_URL` to the app’s `/api/live/actions` endpoint in both processes. On one computer you can use `http://127.0.0.1:3227/api/live/actions`. Use a protected HTTPS endpoint when the calling service runs elsewhere. Both processes use the same telephony key. Keep the app data directory on a persistent disk, including its WhatsApp delivery records.
+
+For WhatsApp, connect a Vobiz WhatsApp Business channel and configure `CALLSWINS_WHATSAPP_ROUTES` as a JSON object keyed by workspace owner UUID. Each entry has `channelId`, `templateName`, `languageCode`, and optionally `category`. Have WhatsApp approve a template with the website link already in the message. During a live test, enable the action and ask for the link. CallsWins asks the caller to confirm sending it to the same number. It records provider acceptance for that call. [Vobiz message API](https://www.vobiz.ai/docs/whatsapp/api/send-message) · [WhatsApp Business policy](https://whatsappbusiness.com/policy/)
+
+For a site visit, add real slots in **Follow-ups** and open a live test from the buyer’s matching property enquiry. Enable the site-visit action. The caller hears the available time in India time and confirms it before the reservation updates. CallsWins marks a booking confirmed only after it is saved in **Follow-ups**. This connection uses the CallsWins schedule.
+
+## WhatsApp signup verification
+
+Configure a dedicated signup channel, a WhatsApp authentication template with a copy-code button, and its locale. A separate approved utility template can confirm the account if the user opts in. Fill the signup settings in [.env.example](.env.example), including a stable random signup secret of at least 32 characters. Use a single app instance with a persistent disk for signup verification and message receipts. On hosted Auth, set `CALLSWINS_WHATSAPP_SIGNUP_ENFORCE_AFTER` to the actual activation time in UTC so existing accounts are grandfathered. CallsWins requires a verified signup proof for newer hosted accounts before opening the workspace. The hosted project can separately restrict direct Auth registration if needed.
+
+Enable `CALLSWINS_WHATSAPP_SIGNUP_REQUIRED=true` only after the WhatsApp channel and OTP template are approved. The signup form asks for the code before completing account creation. On hosted Auth, the welcome message is attempted after email confirmation when the user signs in. The confirmation sends at most once when opted in. [WhatsApp Business policy](https://whatsappbusiness.com/policy/)
+
 ## Review live costs
 
 Open **Billing & usage → Live calling usage** to see call requests, connected time and outcomes for the last 7, 30 or 90 days in India time. The Vobiz total includes settled call and streaming charges that CallsWins has retrieved. It excludes AI provider charges and number rental. If a completed call is missing its charge, open it in **Conversations** and select **Refresh carrier status**. Vobiz may take time to settle the call record. [Vobiz call detail records](https://www.vobiz.ai/in/products/sip-trunking/#observability)

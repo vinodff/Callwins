@@ -6,7 +6,7 @@ import { api, messageOf } from "./http";
 import { AddRecipient, useCallerIds } from "./Numbers";
 import { Button, duration, InlineLink, Modal, timeStamp } from "./ui";
 
-export type LiveAccess = {enabled:boolean; canManageRecipients:boolean; numbers:string[]};
+export type LiveAccess = {enabled:boolean; canManageRecipients:boolean; numbers:string[]; callActions?:{whatsapp:boolean;visits:boolean}};
 export const liveStatusLabel:Record<LiveCall["status"],string> = {
   submitting:"Submitting request", unconfirmed:"Receipt unconfirmed", queued:"Queued", ringing:"Ringing",
   connected:"Connected", completed:"Completed", failed:"Failed", "no-answer":"No answer", busy:"Busy",
@@ -27,6 +27,8 @@ export function LiveDial({agent,live,close,onQueued,onNumbersChange,initialConta
   const [name,setName]=useState(initialContact?.name || "");
   const [callerId,setCallerId]=useState("");
   const [confirmed,setConfirmed]=useState(false);
+  const [whatsapp,setWhatsApp]=useState(false);
+  const [visits,setVisits]=useState(false);
   const [busy,setBusy]=useState(false);
   const [adding,setAdding]=useState(!initialContact && !numbers.length && canManageRecipients);
   const [addingBusy,setAddingBusy]=useState(false);
@@ -47,13 +49,13 @@ export function LiveDial({agent,live,close,onQueued,onNumbersChange,initialConta
     e.preventDefault();
     if (submitting.current || !confirmed || !phone || !name.trim() || !callerReady) return;
     const contactName=name.trim();
-    const fingerprint=JSON.stringify([agent.id,phone,contactName,callerId]);
+    const fingerprint=JSON.stringify([agent.id,phone,contactName,callerId,whatsapp,visits]);
     if (request.current.fingerprint!==fingerprint) request.current={fingerprint,id:crypto.randomUUID()};
     submitting.current=true;
     setBusy(true);
     setError("");
     try {
-      const result=await api<{call:LiveCall}>("/api/live",{action:"queue",id:request.current.id,agentId:agent.id,phone,name:contactName,confirmed,...(callerId ? {callerId} : {})});
+      const result=await api<{call:LiveCall}>("/api/live",{action:"queue",id:request.current.id,agentId:agent.id,phone,name:contactName,confirmed,...(callerId ? {callerId} : {}),...(whatsapp ? {whatsapp} : {}),...(visits ? {visits} : {})});
       if (result.call.status==="failed" && !result.call.hasReceipt) {
         request.current={fingerprint:"",id:""};
         setConfirmed(false);
@@ -93,6 +95,10 @@ export function LiveDial({agent,live,close,onQueued,onNumbersChange,initialConta
         {callers.loading && <p className="bd-form-note" role="status">Checking available caller IDs…</p>}
         {callerRequired && !otherCallers.length && <p className="bd-form-note" role="status">No active Vobiz caller ID is available. Check your numbers in Integrations.</p>}
         {callers.error && <div className="bd-alert" role="status">Couldn’t check your caller ID. Try again before placing a call. <button className="bd-textlink" type="button" onClick={()=>{setCallerId("");setConfirmed(false);callers.refresh();contactNameInput.current?.focus();}}>Retry caller ID check</button></div>}
+        {["English","Hindi","Telugu"].includes(agent.language) && <>
+          {live.callActions?.whatsapp && <label className="bd-live-confirm"><input type="checkbox" checked={whatsapp} disabled={busy} onChange={event=>setWhatsApp(event.target.checked)}/>Send the approved website link if the customer agrees on the call</label>}
+          {live.callActions?.visits && agent.property && <label className="bd-live-confirm"><input type="checkbox" checked={visits} disabled={busy} onChange={event=>setVisits(event.target.checked)}/>Let the customer confirm a site visit or choose a new time</label>}
+        </>}
         <label className="bd-live-confirm"><input type="checkbox" required checked={confirmed} disabled={busy || !phone} onChange={event=>setConfirmed(event.target.checked)}/><span>I have permission to place this real call to {phone || "the selected number"} now.</span></label>
         {error && <p className="bd-alert" role="alert">{error}</p>}
         <div className="bd-actions">

@@ -1,13 +1,14 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { ArrowLeft, ArrowRight, AudioLines, LoaderCircle, Play } from "lucide-react";
-import { api, messageOf } from "./http";
+import { canonicalPhone } from "../../lib/phone";
+import { api, messageOf, RequestError } from "./http";
 import { Brand } from "./Brand";
 import { hasAgentDraft, onboardingPreset, restoreConfirmedDraft, saveDraftForConfirmation } from "./agentDraft";
 
-type AuthReply = { user?: { id: string; email?:string } | null; message?: string; url?:string; capabilities?:{google:boolean; recovery:boolean; testDemo?:boolean} };
+type AuthReply = { user?: { id: string; email?:string } | null; message?: string; url?:string; capabilities?:{google:boolean; recovery:boolean; testDemo?:boolean; whatsappSignup?:boolean; whatsappWelcome?:boolean} };
 
 function destination(query: URLSearchParams, email?:string) {
   const next = query.get("next");
@@ -32,11 +33,19 @@ export function AuthScreen({ mode }: { mode: "login" | "signup" }) {
   const [capabilities,setCapabilities] = useState<AuthReply["capabilities"]>({google:false,recovery:false});
   const signup = formMode === "signup";
   const ordinary = formMode === "signup" || formMode === "login";
+  const whatsappSignup = signup && capabilities?.whatsappSignup === true;
+  const canUseGoogle = capabilities?.google && !capabilities.whatsappSignup;
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [ready, setReady] = useState(false);
+  const [challengeId, setChallengeId] = useState("");
+  const [otp, setOtp] = useState("");
+  const [signupFinished, setSignupFinished] = useState(false);
+  const emailRef = useRef<HTMLInputElement>(null);
+  const phoneRef = useRef<HTMLInputElement>(null);
+  const otpRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     let mounted = true;
     const p = new URLSearchParams(window.location.search);
@@ -58,6 +67,39 @@ export function AuthScreen({ mode }: { mode: "login" | "signup" }) {
     }).catch(e => { if (mounted) setError(messageOf(e)); }).finally(() => { if (mounted) setReady(true); });
     return () => { mounted = false; };
   }, []);
+  useEffect(() => {
+    if (challengeId) otpRef.current?.focus();
+  }, [challengeId]);
+
+  function clearCode() {
+    if (challengeId) {
+      setChallengeId("");
+      setOtp("");
+      setNotice("");
+    }
+  }
+
+  async function requestCode() {
+    if (busy || signupFinished || !emailRef.current?.reportValidity() || !phoneRef.current?.reportValidity()) return;
+    const phone = canonicalPhone(phoneRef.current.value);
+    if (!phone) {
+      setError("Enter a 10-digit Indian phone number or include your country code.");
+      phoneRef.current.focus();
+      return;
+    }
+    setBusy("signup-code"); setError(""); setNotice("");
+    try {
+      const reply = await api<{challengeId?:string; message?:string}>("/api/auth/signup-code", {email:emailRef.current.value,phone});
+      if (!reply.challengeId) throw new Error("The code request could not be confirmed. Please try again.");
+      setChallengeId(reply.challengeId);
+      setOtp("");
+      setNotice(reply.message || "Check WhatsApp for your six-digit verification code.");
+    } catch (failure) {
+      setError(messageOf(failure));
+    } finally {
+      setBusy("");
+    }
+  }
 
   async function submit(kind: string, body: Record<string,unknown>) {
     if (busy) return;
@@ -74,15 +116,29 @@ export function AuthScreen({ mode }: { mode: "login" | "signup" }) {
           ? saved==="browser" ? " Your shop setup will open when you sign in on this browser." : saved==="tab" ? " Keep this tab open and sign in here to continue shop setup." : ""
           : saved==="browser" ? " Your agent draft will be here when you sign in on this browser." : saved==="tab" ? " Keep this tab open and sign in here to recover your agent draft." : "";
         setNotice((response.message || "Check your email to finish creating your account.")+draftNotice);
+        if (kind === "signup" && whatsappSignup) {
+          setSignupFinished(true);
+          setChallengeId("");
+          setOtp("");
+        }
         setBusy("");
       }
     } catch (failure) {
-      setError(messageOf(failure)); setBusy("");
+      if (kind==="signup" && whatsappSignup && failure instanceof RequestError && failure.status>=500) {
+        clearCode();
+        setError("We couldn’t finish creating your account. Request a new WhatsApp code and try again.");
+      } else setError(messageOf(failure));
+      setBusy("");
     }
   }
   function onForm(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    void submit(formMode, Object.fromEntries(new FormData(event.currentTarget)));
+    const values = Object.fromEntries(new FormData(event.currentTarget));
+    if (whatsappSignup) {
+      if (signupFinished || !challengeId || !/^\d{6}$/.test(otp)) return;
+      values.phone = canonicalPhone(String(values.phone ?? "")) ?? "";
+      void submit(formMode, {...values, challengeId, otp, whatsappWelcome:values.whatsappWelcome === "yes"});
+    } else void submit(formMode, values);
   }
   function google() {
     const next = destination(new URLSearchParams(query));
@@ -104,16 +160,26 @@ export function AuthScreen({ mode }: { mode: "login" | "signup" }) {
         <h1>{signup ? "Create your workspace" : formMode === "forgot" ? "Reset your password" : formMode === "reset" ? "Choose a new password" : "Welcome back"}</h1>
         <p>{signup ? "Start with an empty workspace. Add your business details and set up your first agent." : formMode === "forgot" ? "Enter your account email to request a recovery link." : formMode === "reset" ? "Set the password you will use to sign in." : "Sign in to your voice workspace."}</p>
         <form key={formMode} onSubmit={onForm} className="bd-form">
-          {signup && <label>Your name<input name="name" autoComplete="name" placeholder="Asha Mehta" maxLength={80} required /></label>}
-          {formMode !== "reset" && <label>Email address<input name="email" type="email" autoComplete="email" placeholder="you@company.com" maxLength={254} required /></label>}
-          {formMode !== "forgot" && <label>{formMode === "reset" ? "New password" : "Password"}<input name="password" type="password" autoComplete={formMode !== "login" ? "new-password" : "current-password"} minLength={formMode !== "login" ? 8 : 1} maxLength={128} required placeholder={formMode !== "login" ? "At least 8 characters" : "Enter your password"} /></label>}
+          {signup && !signupFinished && <label>Your name<input name="name" autoComplete="name" placeholder="Asha Mehta" maxLength={80} required /></label>}
+          {formMode !== "reset" && !signupFinished && <label>Email address<input ref={emailRef} name="email" type="email" autoComplete="email" placeholder="you@company.com" maxLength={254} required disabled={whatsappSignup && !!busy} onChange={clearCode} /></label>}
+          {formMode !== "forgot" && !signupFinished && <label>{formMode === "reset" ? "New password" : "Password"}<input name="password" type="password" autoComplete={formMode !== "login" ? "new-password" : "current-password"} minLength={formMode !== "login" ? 8 : 1} maxLength={128} required placeholder={formMode !== "login" ? "At least 8 characters" : "Enter your password"} /></label>}
           {formMode === "login" && capabilities?.recovery && <div><button type="button" className="bd-textlink" onClick={()=>{setError("");setNotice("");setFormMode("forgot");}}>Forgot password?</button></div>}
+          {whatsappSignup && !signupFinished && <>
+            <label>WhatsApp phone number<input ref={phoneRef} name="phone" type="tel" autoComplete="tel" maxLength={30} placeholder="+91 98765 43210" required disabled={!!busy} aria-describedby="signup-phone-help" onChange={clearCode} /></label>
+            <p className="bd-form-note" id="signup-phone-help">Use a number you can access. CallsWins will send a verification code on WhatsApp when you request one.</p>
+            <button type="button" className="bd-btn bd-secondary" disabled={!ready || !!busy} onClick={()=>void requestCode()}>
+              {busy==="signup-code" && <LoaderCircle className="bd-spin" size={16}/>}
+              {challengeId ? "Send a new WhatsApp code" : "Send code on WhatsApp"}
+            </button>
+            {challengeId && <label>Verification code<input ref={otpRef} name="otp" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" required maxLength={6} disabled={!!busy} value={otp} onChange={event=>setOtp(event.target.value.replace(/\D/g,""))} /></label>}
+            {capabilities?.whatsappWelcome !== false && <label className="bd-live-confirm"><input type="checkbox" name="whatsappWelcome" value="yes" disabled={!!busy} />Send me an account confirmation on WhatsApp.</label>}
+          </>}
           {error && <div className="bd-alert" role="alert">{error}</div>}
           {notice && <div className="bd-notice" role="status">{notice}</div>}
-          <button className="bd-btn bd-primary full" disabled={!ready || !!busy}>{busy === formMode ? <LoaderCircle className="bd-spin" size={16}/> : null}{signup ? "Create account" : formMode === "forgot" ? "Send recovery email" : formMode === "reset" ? "Save new password" : "Sign in"}<ArrowRight size={16}/></button>
+          {!signupFinished && <button className="bd-btn bd-primary full" disabled={!ready || !!busy || (whatsappSignup && (!challengeId || otp.length!==6))}>{busy === formMode ? <LoaderCircle className="bd-spin" size={16}/> : null}{signup ? "Create account" : formMode === "forgot" ? "Send recovery email" : formMode === "reset" ? "Save new password" : "Sign in"}<ArrowRight size={16}/></button>}
         </form>
-        {ordinary ? <>{(capabilities?.google || capabilities?.testDemo) && <div className="bd-or"><span>or</span></div>}
-        {capabilities?.google && <button className="bd-btn bd-secondary full bd-google" onClick={google} disabled={!ready || !!busy}>Continue with Google</button>}
+        {ordinary ? <>{(canUseGoogle || capabilities?.testDemo) && <div className="bd-or"><span>or</span></div>}
+        {canUseGoogle && <button className="bd-btn bd-secondary full bd-google" onClick={google} disabled={!ready || !!busy}>Continue with Google</button>}
         {capabilities?.testDemo && <button className="bd-btn bd-secondary full" onClick={() => void submit("demo", {})} disabled={!ready || !!busy}>{busy === "demo" ? <LoaderCircle className="bd-spin" size={15}/> : <Play size={15}/>} Try a demo workspace</button>}
         <p className="bd-auth-switch">{signup ? "Already have an account? " : "New to CallsWins? "}<Link href={(signup ? "/login" : "/signup") + query}>{signup ? "Sign in" : "Create an account"}</Link></p></> : <p className="bd-auth-switch"><button type="button" className="bd-textlink" onClick={()=>{setFormMode("login");setNotice("");setError("");setQuery("");window.history.replaceState(null,"","/login");}}>Return to sign in</button></p>}
       </div>

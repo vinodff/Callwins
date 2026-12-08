@@ -26,9 +26,14 @@ function adminCredentials() {
   const access = key.startsWith("sb_secret_") ? undefined : key;
   return {key, access};
 }
-type RemoteUser = { id: string; email?: string; email_confirmed_at?: string | null; user_metadata?: { name?: string }; is_anonymous?: boolean };
+type RemoteUser = { id: string; email?: string; email_confirmed_at?: string | null; created_at?:string; user_metadata?: { name?: string; signup_whatsapp_proof?: string }; is_anonymous?: boolean };
 type SessionResponse = { access_token?: string; refresh_token?: string; user?: RemoteUser };
-export type UserSession = { user: Profile | null; access?: string; refresh?: string; message?: string; verifiedEmail?:boolean };
+export type UserSession = { user: Profile | null; access?: string; refresh?: string; message?: string; verifiedEmail?:boolean; signupPhoneProof?:string; accountCreatedAt?:string };
+function signupMetadata(user:RemoteUser) {
+  // This is internal session data. Account endpoints expose only the public profile.
+  return {...(user.created_at ? {accountCreatedAt:user.created_at} : {}),
+    ...(confirmedAccount(user) && user.user_metadata?.signup_whatsapp_proof ? {signupPhoneProof:user.user_metadata.signup_whatsapp_proof} : {})};
+}
 function confirmedAccount(user:RemoteUser) {
   return user.is_anonymous!==true && !!user.email && !!user.email_confirmed_at && Number.isFinite(Date.parse(user.email_confirmed_at));
 }
@@ -51,9 +56,9 @@ export async function remoteOwnerEmail(owner: string): Promise<string | null> {
   const user: RemoteUser = await response.json();
   return user.id === owner && confirmedAccount(user) ? user.email!.toLowerCase() : null;
 }
-export async function remoteSign(action: "login" | "signup", email: string, password: string, name: string): Promise<UserSession> {
+export async function remoteSign(action: "login" | "signup", email: string, password: string, name: string, signupPhoneProof?:string): Promise<UserSession> {
   const res = action === "login" ? await request("/auth/v1/token?grant_type=password", "POST", undefined, {email,password}) :
-    await request("/auth/v1/signup", "POST", undefined, {email,password,data:{name}});
+    await request("/auth/v1/signup", "POST", undefined, {email,password,data:{name,...(signupPhoneProof ? {signup_whatsapp_proof:signupPhoneProof} : {})}});
   if (!res.ok) {
     if (res.status === 429) throw new ApiError("Too many attempts. Please try again later.", 429);
     if (res.status >= 500) throw new ApiError("Authentication is temporarily unavailable.", 503);
@@ -62,7 +67,7 @@ export async function remoteSign(action: "login" | "signup", email: string, pass
   const result: SessionResponse = await res.json();
   if (result.user?.is_anonymous === true) return {user:null};
   if (!result.access_token || !result.user) return { user:null, message:"Check your email to confirm your account, then sign in." };
-  return { user: profile(result.user), access: result.access_token, refresh: result.refresh_token };
+  return { user: profile(result.user), access: result.access_token, refresh: result.refresh_token, ...signupMetadata(result.user) };
 }
 export async function remoteUser(access?: string, refresh?: string): Promise<UserSession> {
   if (access) {
@@ -70,7 +75,7 @@ export async function remoteUser(access?: string, refresh?: string): Promise<Use
     if (res.ok) {
       const account=await res.json() as RemoteUser;
       if (account.is_anonymous === true) return {user:null};
-      return {user:profile(account),access,verifiedEmail:confirmedAccount(account)};
+      return {user:profile(account),access,verifiedEmail:confirmedAccount(account),...signupMetadata(account)};
     }
     if (![401,403].includes(res.status)) throw new ApiError("Could not verify the session.", 503);
   }
@@ -82,7 +87,7 @@ export async function remoteUser(access?: string, refresh?: string): Promise<Use
   }
   const result: SessionResponse = await res.json();
   if (!result.user || result.user.is_anonymous === true || !result.access_token) return {user:null};
-  return { user:profile(result.user), access:result.access_token, refresh:result.refresh_token, verifiedEmail:confirmedAccount(result.user) };
+  return { user:profile(result.user), access:result.access_token, refresh:result.refresh_token, verifiedEmail:confirmedAccount(result.user), ...signupMetadata(result.user) };
 }
 export async function remoteLogout(access: string) {
   const res = await request("/auth/v1/logout?scope=local", "POST", access);
@@ -105,7 +110,7 @@ export async function exchangeCode(code:string, verifier:string):Promise<UserSes
   const result:SessionResponse=await res.json();
   if (!result.access_token || !result.user) throw new ApiError("Supabase returned an incomplete session.",503);
   if (result.user.is_anonymous === true) throw new ApiError("Sign in with a CallsWins account.",401);
-  return {user:profile(result.user),access:result.access_token,refresh:result.refresh_token,verifiedEmail:confirmedAccount(result.user)};
+  return {user:profile(result.user),access:result.access_token,refresh:result.refresh_token,verifiedEmail:confirmedAccount(result.user),...signupMetadata(result.user)};
 }
 export async function recoveryPassword(access:string,password:string) {
   const res=await request("/auth/v1/user","PUT",access,{password});

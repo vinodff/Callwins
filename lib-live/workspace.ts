@@ -8,6 +8,8 @@ import { carrierStatuses, type CarrierStatus, type LiveCall, type LiveCallView, 
 import { readCarrierCharge } from "./carrier-charge";
 import { ensureContactAllowsCalls, readRecipients, type WorkspaceChange } from "./recipients";
 import { readCallReview } from "./review";
+import { signAction, type ActionGrant } from "./action-tokens";
+import { whatsAppEnabled } from "./whatsapp";
 
 export type LiveOperator = Profile & {trustedIdentity:boolean};
 const csvValues = (value?:string) => (value || "").split(",").map(s => s.trim()).filter(Boolean);
@@ -40,7 +42,8 @@ export function canManageLiveRecipients(user:LiveOperator) {
 export function liveCapabilities(user:LiveOperator, workspace?:Workspace) {
   const canManageRecipients = canManageLiveRecipients(user);
   const numbers = canManageRecipients ? readRecipients(user.id,workspace) : [];
-  return {enabled:numbers.length>0,canManageRecipients,numbers};
+  return {enabled:numbers.length>0,canManageRecipients,numbers,
+    ...(canManageRecipients && process.env.TAALPOST_CALL_ACTIONS_URL ? {callActions:{whatsapp:whatsAppEnabled(user.id),visits:true}} : {})};
 }
 function requireOperator(user:LiveOperator) {
   if (!canManageLiveRecipients(user)) throw new ApiError("Live calling is unavailable for this account.",403);
@@ -113,12 +116,16 @@ export async function submitLiveCall(user:LiveOperator, input:Record<string,unkn
   const name=retry ? undefined : field(input.name,"Contact name",100);
   const agentId=retry ? undefined : field(input.agentId,"Voice agent",100);
   const callerId=retry || input.callerId===undefined ? undefined : phoneNumber(input.callerId);
+  const whatsapp=input.whatsapp===true;
+  const visits=input.visits===true;
   const reserved=await update(state=>{
     const jobs=state.liveCalls ??= [];
     const existing=jobs.find(c=>c.id.toLowerCase()===id);
     if (existing) {
-      if (!retry && (existing.phone!==phone || existing.agentId!==agentId || existing.name!==name || existing.callerId!==callerId)) throw new ApiError("This request ID belongs to a different call.",409);
+      if (!retry && (existing.phone!==phone || existing.agentId!==agentId || existing.name!==name || existing.callerId!==callerId ||
+        !!existing.followup?.whatsapp!==whatsapp || !!existing.followup?.visits!==visits)) throw new ApiError("This request ID belongs to a different call.",409);
       if (existing.gatewayId || terminal(existing.status)) return false;
+      if (existing.followup && existing.followup.expires<=Date.now()) throw new ApiError("The follow-up authorization expired. Check the carrier record before starting a new call.",409);
       validateDestination(state,user.id,existing.phone);
       if (!retry || existing.dispatchLeaseUntil>Date.now()) return false;
       if (!state.agents.some(a=>a.id===existing.agentId)) throw new ApiError("Restore the agent before retrying this call.",409);
@@ -136,14 +143,19 @@ export async function submitLiveCall(user:LiveOperator, input:Record<string,unkn
     if (property===null) throw new ApiError("Update the agent's project details before calling.");
     const shop=agent.useShopFacts ? readShopFacts(state.shop) : undefined;
     if (shop===null || (shop && property)) throw new ApiError("Check this agent's approved business details before calling.");
+    if ((whatsapp || visits) && (!process.env.TAALPOST_CALL_ACTIONS_URL || !["English","Hindi","Telugu"].includes(agent.language) ||
+       (whatsapp && !whatsAppEnabled(user.id)) || (visits && !property))) throw new ApiError("Set up the selected follow-ups before starting the call.",409);
     jobs.unshift({id,agentId:agent.id,agentName:agent.name,language:agent.language,brief:agent.brief,name:name!,phone:phone!,callerId,property,shop,
+      ...((whatsapp || visits) ? {followup:{whatsapp,visits,expires:Date.now()+18*60_000}} : {}),
       createdAt:new Date().toISOString(),status:"submitting",duration:0,transcript:[],dispatchLeaseUntil:Date.now()+20000,dispatchAttempt:attempt});
   });
   const call=findCall(reserved,id);
   if (call.dispatchAttempt!==attempt || call.gatewayId) return call;
   let receiptId:string;
   try {
-    const result=await queueCarrierCall({requestId:gatewayKey(user.id,call.id),agentId:call.agentId,language:call.language,brief:call.brief,contactName:call.name,phone:call.phone,callerId:call.callerId,property:call.property,shop:call.shop},send);
+    const grant:ActionGrant|undefined=call.followup && {...call.followup,owner:user.id,call:call.id,phone:call.phone,agentId:call.agentId,project:call.property ? JSON.stringify([call.property.name,call.property.location]) : null};
+    const followup=grant && {token:signAction("call-action",grant),whatsapp:grant.whatsapp,visits:grant.visits};
+    const result=await queueCarrierCall({requestId:gatewayKey(user.id,call.id),agentId:call.agentId,language:call.language,brief:call.brief,contactName:call.name,phone:call.phone,callerId:call.callerId,property:call.property,shop:call.shop,followup},send);
     if (!jobIdPattern.test(result.id)) throw new ApiError("The carrier returned an invalid job ID.",502);
     receiptId=result.id;
   } catch (error) {

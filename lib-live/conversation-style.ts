@@ -14,6 +14,22 @@ export function openingLine(language:Language,project?:string) {
   return openings[language](project?.replace(/\s+/g," ").trim());
 }
 
+const languageRequests: [Language,RegExp][] = [
+  ["Telugu", /(?:केवल|सिर्फ) तेलुगु आती है|तेलुगु में बात क(?:रें|ीजिए|रनी है)|తెలుగులో మాట్లాడండి|తెలుగు మాత్రమే వచ్చు/u],
+  ["Hindi", /(?:केवल|सिर्फ) हिंदी आती है|हिंदी में बात क(?:रें|ीजिए|रनी है)|హిందీలో మాట్లాడండి|హిందీ మాత్రమే వచ్చు/u],
+  ["English", /(?:केवल|सिर्फ) अंग्रेज़ी आती है|अंग्रेज़ी में बात क(?:रें|ीजिए|रनी है)|ఇంగ్లీష్‌లో మాట్లాడండి|ఇంగ్లీష్ మాత్రమే వచ్చు/u],
+];
+
+export function readCallLanguageRequest(text:string) {
+  const phrase=text.normalize("NFC").trim();
+  const direct=/^(?:(?:could|can|would) you |i only |i know only |please )?(?:speak |know |switch to )?(telugu|hindi|english)(?: please)?[?!. ]*$/iu.exec(phrase)?.[1]?.toLowerCase();
+  for (const [language,pattern] of languageRequests) {
+    if (direct===language.toLowerCase()) return {language,continuation:""};
+    const match=pattern.exec(phrase);
+    if (match) return {language,continuation:phrase.slice(match.index+match[0].length).replace(/^[\p{P}\s]+/u,"")};
+  }
+}
+
 const repeatLines:Record<Language,string> = {
   English:"I missed that. Could you say it again?",
   Hindi:"मुझे ठीक से सुनाई नहीं दिया। फिर से कहेंगे?",
@@ -44,16 +60,28 @@ const refusals = {
   Telugu: /^(?:(?:నాకు )?(?:ఇంట్రెస్ట్ లేదు|ఆసక్తి లేదు)|నాకు (?:వద్దు|వద్దండి)|(?:నాకు )?(?:ఇంక |ఇంకా |మళ్లీ |మళ్ళీ )?(?:కాల్|ఫోన్) (?:చేయొద్దు|చెయ్యొద్దు|చేయొద్దండి|చెయ్యొద్దండి|చేయకండి|చెయ్యకండి))(?: అండి| థాంక్స్)?$/u,
 };
 
-const goodbyes = {
+const goodbyes:Record<Language,string> = {
   English: "All right. Thanks for your time.",
   Hindi: "ठीक है, शुक्रिया।",
   Telugu: "సరేనండి, థాంక్స్.",
+  Tamil: "சரி, நன்றி.",
+  Kannada: "ಸರಿ, ಧನ್ಯವಾದ.",
+  Malayalam: "ശരി, നന്ദി.",
+  Marathi: "ठीक आहे, धन्यवाद.",
 };
 
 export function refusalGoodbye(language:Language, transcript:string) {
-  if (language!=="English" && language!=="Hindi" && language!=="Telugu") return;
-  const phrase=transcript.normalize("NFC").toLowerCase().replace(/['’\u200c\u200d]/gu,"").replace(/[\p{P}\s]+/gu," ").trim();
-  if (refusals[language].test(phrase) || refusals.English.test(phrase)) return goodbyes[language];
+  const clauses=transcript.normalize("NFC").toLowerCase().replace(/['’\u200c\u200d]/gu,"").split(/[.!?।]+/u);
+  if (clauses.some(clause=>{
+    const phrase=clause.replace(/[\p{P}\s]+/gu," ").trim();
+    return Object.values(refusals).some(refusal=>refusal.test(phrase));
+  })) return goodbyes[language];
+}
+
+export function languageSwitchLine(language:Language) {
+  if (language==="Telugu") return "సరే అండి, తెలుగులో మాట్లాడదాం. మీకు ఏం తెలుసుకోవాలి?";
+  if (language==="Hindi") return "ठीक है, हिंदी में बात करते हैं। आप क्या जानना चाहेंगे?";
+  return "Of course. What would you like to know?";
 }
 
 const examples:Partial<Record<Language,string>> = {

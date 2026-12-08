@@ -59,6 +59,7 @@ export interface LiveCall {
   review?: LiveCallReview;
   property?: PropertyProject;
   shop?: ShopFacts;
+  followup?: {whatsapp:boolean;visits:boolean;expires:number};
   carrierCharge?: LiveCarrierCharge;
   carrierChargeProof?: string;
   dispatchAttempt: string;
