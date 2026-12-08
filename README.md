@@ -11,13 +11,13 @@ npm ci
 npm run dev
 ```
 
-Open [CallsWins](http://127.0.0.1:3000). Choose **Start free** and **Try a demo workspace** for a private demo with a sample agent. Choose **Create account** for an empty workspace with password sign-in. Local accounts, calls and campaigns are saved in `.taalpost/workspace.sqlite`. Public requests are stored in `.taalpost/requests.sqlite` unless the database path is overridden.
+Open [CallsWins](http://127.0.0.1:3000) and choose **Create a workspace** to start with a private, empty workspace and password sign-in. Practice calls are available after you set up an agent. Local accounts, calls and campaigns are saved in `.taalpost/workspace.sqlite`. Public requests are stored in `.taalpost/requests.sqlite` unless the database path is overridden.
 
 ## Supabase
 
 1. Apply the SQL files in [supabase/migrations](supabase/migrations) in order.
 2. Copy [.env.example](.env.example) to `.env.local`. Set `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` and `SUPABASE_SECRET_KEY`. Lead intake, the public request inbox and the hosted campaign worker use the server-only secret key. Legacy projects can use `SUPABASE_ANON_KEY` and `SUPABASE_SERVICE_ROLE_KEY`. [Find your Supabase API keys](https://supabase.com/docs/guides/getting-started/api-keys#find-your-keys)
-3. Enable anonymous sign-ins in Supabase Auth to offer guest demos. Email sign-up follows the project's confirmation settings. Allow the app's `/api/auth/callback` in Supabase Auth redirect URLs for email recovery. To show Google sign-in, also configure Google as a provider and set `TAALPOST_GOOGLE_SIGN_IN=true`.
+3. Email sign-up follows the project's confirmation settings. Allow the app's `/api/auth/callback` in Supabase Auth redirect URLs for email recovery. To show Google sign-in, also configure Google as a provider and set `TAALPOST_GOOGLE_SIGN_IN=true`. Playwright uses disposable local workspaces for its seeded fixtures.
 4. Set `TAALPOST_PUBLIC_ORIGIN` to your canonical app origin when Next.js sits behind a reverse proxy.
 
 The PostgreSQL migrations scope workspace access to the authenticated owner. The application also supports SQLite for development. [Supabase PKCE documentation](https://supabase.com/docs/guides/auth/sessions/pkce-flow) · [Supabase Google setup](https://supabase.com/docs/guides/auth/social-sign-in/auth-google)

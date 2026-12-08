@@ -12,6 +12,7 @@ import type { Workspace } from "../lib/types";
 
 const dbPath=join(mkdtempSync(join(tmpdir(),"taalpost-test-")),"workspace.sqlite");
 process.env.TAALPOST_DB_PATH=dbPath;
+delete process.env.TAALPOST_E2E;
 delete process.env.SUPABASE_URL;delete process.env.SUPABASE_ANON_KEY;delete process.env.SUPABASE_PUBLISHABLE_KEY;
 delete process.env.SUPABASE_SECRET_KEY;delete process.env.SUPABASE_SERVICE_ROLE_KEY;
 function req(path:string,body?:unknown,cookie="",headers:Record<string,string>={}) {
@@ -19,7 +20,7 @@ function req(path:string,body?:unknown,cookie="",headers:Record<string,string>={
 }
 const auth=(action:string,data:unknown,cookie="")=>sign(req("/api/auth/"+action,data,cookie),{params:Promise.resolve({action})});
 const save=(data:unknown,cookie:string)=>change(req("/api/workspace",data,cookie));
-const user={name:"Demo owner",email:"owner@example.invalid",password:"a test password"};
+const user={name:"Workspace owner",email:"owner@example.invalid",password:"a test password"};
 test("sessions, durable data, user isolation, rollback, authenticated lead intake and sign-out",async()=>{
   assert.equal((await load(req("/api/workspace"))).status,401);
   assert.equal((await auth("signup",{...user,password:"tiny"})).status,400);
@@ -30,9 +31,12 @@ test("sessions, durable data, user isolation, rollback, authenticated lead intak
   const agentId=ownerState.agents[0].id, path="/api/leads/"+agentId, context={params:Promise.resolve({agentId})};
   const db=new DatabaseSync(dbPath,{readOnly:true});
   const stored=db.prepare("SELECT data FROM workspaces WHERE owner=?").get(ownerState.profile.id);assert.equal(JSON.parse(String(stored?.data)).agents[0].id,agentId);db.close();
-  const demo=await auth("demo",{});const other=demo.headers.getSetCookie()[0].split(";")[0];
+  const newAccount=await auth("signup",{...user,name:"Another owner",email:"another-owner@example.invalid"});
+  const other=newAccount.headers.getSetCookie()[0].split(";")[0];
   const isolated=await (await load(req("/api/workspace",undefined,other))).json() as Workspace;
-  assert.notEqual(isolated.leadSecret,ownerState.leadSecret);assert.equal(isolated.agents.length,1);
+  assert.notEqual(isolated.leadSecret,ownerState.leadSecret);
+  assert.deepEqual(isolated.agents,[]);assert.deepEqual(isolated.contacts,[]);
+  assert.deepEqual(isolated.calls,[]);assert.deepEqual(isolated.campaigns,[]);
   assert.equal((await save({type:"agent.delete",id:agentId},other)).status,404);
   assert.equal((await save({type:"campaign.create",agentId,name:"Bad list",contacts:[{name:"First",phone:"9000000010"},{name:"Invalid",phone:"foo"}]},cookie)).status,400);
   assert.equal(((await (await load(req("/api/workspace",undefined,cookie))).json()) as Workspace).contacts.length,0);
@@ -69,4 +73,25 @@ test("sessions, durable data, user isolation, rollback, authenticated lead intak
   assert.equal((await load(req("/api/workspace",undefined,rotated))).status,200);
   assert.equal((await auth("login",user)).status,401);
   assert.equal((await auth("login",{...user,password:"new password"})).status,200);
+});
+
+test("seeded guests are limited to isolated local browser tests",async context=>{
+  const me=(cookie="")=>account(req("/api/auth/me",undefined,cookie),{params:Promise.resolve({action:"me"})});
+  assert.equal((await auth("demo",{})).status,404);
+  assert.equal((await (await me()).json()).capabilities.testDemo,false);
+  context.after(()=>{delete process.env.TAALPOST_E2E;delete process.env.TAALPOST_ENABLE_LIVE_CALLS;});
+  process.env.TAALPOST_E2E="1";
+  process.env.TAALPOST_ENABLE_LIVE_CALLS="true";
+  assert.equal((await auth("demo",{})).status,404);
+  process.env.TAALPOST_ENABLE_LIVE_CALLS="false";
+  const guest=await auth("demo",{});
+  assert.equal(guest.status,200);
+  const cookie=guest.headers.getSetCookie()[0].split(";")[0];
+  assert.equal((await (await me(cookie)).json()).capabilities.testDemo,true);
+  assert.equal((await load(req("/api/workspace",undefined,cookie))).status,200);
+  delete process.env.TAALPOST_E2E;
+  assert.equal((await load(req("/api/workspace",undefined,cookie))).status,401);
+  const signedOut=await me(cookie);
+  assert.equal((await signedOut.json()).user,null);
+  assert.deepEqual(signedOut.headers.getSetCookie(),[]);
 });

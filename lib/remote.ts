@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { ApiError, emptyWorkspace, seedDemo } from "./domain";
+import { ApiError, emptyWorkspace } from "./domain";
 import type { Profile, Workspace } from "./types";
 
 const url = () => (process.env.SUPABASE_URL || "").replace(/\/$/, "");
@@ -33,7 +33,7 @@ function confirmedAccount(user:RemoteUser) {
   return user.is_anonymous!==true && !!user.email && !!user.email_confirmed_at && Number.isFinite(Date.parse(user.email_confirmed_at));
 }
 function profile(user: RemoteUser): Profile {
-  return { id: user.id, email: user.email || "", name: user.user_metadata?.name || user.email?.split("@")[0] || "Demo workspace" };
+  return { id: user.id, email: user.email || "", name: user.user_metadata?.name || user.email?.split("@")[0] || "CallsWins account" };
 }
 async function request(path: string, method: string, access?: string, data?: unknown, extra?: Record<string,string>, key = publicKey()): Promise<Response> {
   try {
@@ -51,16 +51,16 @@ export async function remoteOwnerEmail(owner: string): Promise<string | null> {
   const user: RemoteUser = await response.json();
   return user.id === owner && confirmedAccount(user) ? user.email!.toLowerCase() : null;
 }
-export async function remoteSign(action: "login" | "signup" | "demo", email: string, password: string, name: string): Promise<UserSession> {
+export async function remoteSign(action: "login" | "signup", email: string, password: string, name: string): Promise<UserSession> {
   const res = action === "login" ? await request("/auth/v1/token?grant_type=password", "POST", undefined, {email,password}) :
-    await request("/auth/v1/signup", "POST", undefined, action === "demo" ? {data:{name:"Demo workspace"}} : {email,password,data:{name}});
+    await request("/auth/v1/signup", "POST", undefined, {email,password,data:{name}});
   if (!res.ok) {
     if (res.status === 429) throw new ApiError("Too many attempts. Please try again later.", 429);
     if (res.status >= 500) throw new ApiError("Authentication is temporarily unavailable.", 503);
-    if (action === "demo") throw new ApiError("Demo sign-in requires anonymous sign-ins to be enabled in Supabase.", 409);
     throw new ApiError(action === "login" ? "Check your email, password and email verification." : "Supabase could not register this account. Check the email and password requirements.", 400);
   }
   const result: SessionResponse = await res.json();
+  if (result.user?.is_anonymous === true) return {user:null};
   if (!result.access_token || !result.user) return { user:null, message:"Check your email to confirm your account, then sign in." };
   return { user: profile(result.user), access: result.access_token, refresh: result.refresh_token };
 }
@@ -69,6 +69,7 @@ export async function remoteUser(access?: string, refresh?: string): Promise<Use
     const res = await request("/auth/v1/user", "GET", access);
     if (res.ok) {
       const account=await res.json() as RemoteUser;
+      if (account.is_anonymous === true) return {user:null};
       return {user:profile(account),access,verifiedEmail:confirmedAccount(account)};
     }
     if (![401,403].includes(res.status)) throw new ApiError("Could not verify the session.", 503);
@@ -80,7 +81,7 @@ export async function remoteUser(access?: string, refresh?: string): Promise<Use
     throw new ApiError("Could not renew the session.",503);
   }
   const result: SessionResponse = await res.json();
-  if (!result.user || !result.access_token) return {user:null};
+  if (!result.user || result.user.is_anonymous === true || !result.access_token) return {user:null};
   return { user:profile(result.user), access:result.access_token, refresh:result.refresh_token, verifiedEmail:confirmedAccount(result.user) };
 }
 export async function remoteLogout(access: string) {
@@ -103,6 +104,7 @@ export async function exchangeCode(code:string, verifier:string):Promise<UserSes
   if (!res.ok) throw new ApiError("The authentication link has expired. Please start again.",400);
   const result:SessionResponse=await res.json();
   if (!result.access_token || !result.user) throw new ApiError("Supabase returned an incomplete session.",503);
+  if (result.user.is_anonymous === true) throw new ApiError("Sign in with a CallsWins account.",401);
   return {user:profile(result.user),access:result.access_token,refresh:result.refresh_token,verifiedEmail:confirmedAccount(result.user)};
 }
 export async function recoveryPassword(access:string,password:string) {
@@ -117,7 +119,7 @@ async function read(id:string, access?:string, key?:string): Promise<Row | undef
   if (!res.ok) throw new ApiError("Could not load your workspace. Check the Supabase migration and connection.", 503);
   return (await res.json() as Row[])[0];
 }
-export async function remoteWorkspace(user: Profile, access:string, demo = false): Promise<Row> {
+export async function remoteWorkspace(user: Profile, access:string): Promise<Row> {
   async function readWithIdentity() {
     const row=await read(user.id,access);
     if (row) row.data.profile={...row.data.profile,id:user.id,email:user.email};
@@ -126,7 +128,6 @@ export async function remoteWorkspace(user: Profile, access:string, demo = false
   const row = await readWithIdentity();
   if (row) return row;
   const data = emptyWorkspace(user);
-  if (demo) seedDemo(data);
   const res = await request("/rest/v1/workspaces", "POST", access, {owner:user.id, data, revision:0, secret_hash:secretHash(data.leadSecret)});
   if (res.ok) return {data,revision:0};
   if (res.status === 409) {

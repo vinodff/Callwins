@@ -3,6 +3,7 @@ import { canonicalPhone } from "./phone";
 import { languages, outcomes, propertyFollowUpStatuses, shopKinds, shopLanguages, shopScenarios, type Agent, type Campaign, type Contact, type Direction, type Outcome, type Profile, type ShopRequest, type Workspace } from "./types";
 import { contactHasOptedOut, recordPracticePropertyFollowUp, recordPropertyEnquiry } from "./property";
 import { readPropertyProject } from "./property-data";
+import { readShopFacts, shopFactLimits } from "./shop-facts";
 import { buildShopPractice } from "./shop-practice";
 import { simulatedProvider } from "./simulation";
 
@@ -310,9 +311,9 @@ function updatePropertyFollowUp(state:Workspace,data:Record<string,unknown>) {
 
 function saveShop(state:Workspace,value:unknown) {
   const shop=record(value);
-  state.shop={name:field(shop.name,"Shop name",100),kind:choice(shop.kind,shopKinds,"business type"),language:choice(shop.language,shopLanguages,"practice language"),
-    hours:field(shop.hours ?? "","Opening hours",250,0),address:field(shop.address ?? "","Shop address",250,0),
-    services:field(shop.services ?? "","Services",500,0),priceNotes:field(shop.priceNotes ?? "","Price information",350,0)};
+  state.shop={name:field(shop.name,"Shop name",shopFactLimits.name),kind:choice(shop.kind,shopKinds,"business type"),language:choice(shop.language,shopLanguages,"practice language"),
+    hours:field(shop.hours ?? "","Opening hours",shopFactLimits.hours,0),address:field(shop.address ?? "","Shop address",shopFactLimits.address,0),
+    services:field(shop.services ?? "","Services",shopFactLimits.services,0),priceNotes:field(shop.priceNotes ?? "","Price information",shopFactLimits.priceNotes,0)};
 }
 
 function shopRequestTime(value:unknown) {
@@ -343,7 +344,17 @@ export function prepareShopContact(state:Workspace,id:unknown,channel:unknown) {
 }
 
 function updateShop(state:Workspace,action:string,data:Record<string,unknown>) {
-  if (action==="shop.save") return saveShop(state,data.shop);
+  if (action==="shop.save") {
+    if (data.baseline!==undefined) {
+      const baseline=data.baseline===null ? null : record(data.baseline);
+      const stored=state.shop;
+      if ((!baseline && stored) || (baseline && (!stored || (["name","kind","language","hours","address","services","priceNotes"] as const)
+          .some(key=>baseline[key]!==stored[key])))) {
+        throw new ApiError("Your shop details changed in another tab. Close this form and reopen it to review the latest details.",409);
+      }
+    }
+    return saveShop(state,data.shop);
+  }
   if (!state.shop) throw new ApiError("Save your shop details first.",409);
   if (action==="shop.practice") {
     const scenario=choice(data.scenario,shopScenarios,"practice scenario");
@@ -404,11 +415,18 @@ export function mutate(state: Workspace, raw: unknown) {
     const fields = { name: field(data.name, "Agent name", 80), language: choice(data.language, languages, "language"), voice: field(data.voice, "Voice", 80), brief: field(data.brief, "Call brief", 4000) };
     const property=data.property===undefined || data.property===null ? data.property : readPropertyProject(data.property);
     if (data.property!=null && !property) throw new ApiError("Enter a project name and location, and keep approved facts within the field limits.");
+    if (data.useShopFacts!==undefined && typeof data.useShopFacts!=="boolean") throw new ApiError("Choose whether to use your shop facts.");
+    const useShopFacts=data.useShopFacts ?? existing?.useShopFacts;
+    const savedProperty=data.property===undefined ? existing?.property : property;
+    if (useShopFacts && savedProperty) throw new ApiError("Choose shop facts or property facts for this agent.");
+    if (useShopFacts && !readShopFacts(state.shop)) throw new ApiError("Save your business details in My shop first.");
     if (existing) {
       Object.assign(existing,fields);
       if (property) existing.property=property;
       else if (data.property===null) delete existing.property;
-    } else state.agents.unshift({id:randomUUID(),createdAt:new Date().toISOString(),...fields,...(property ? {property} : {})});
+      if (useShopFacts) existing.useShopFacts=true;
+      else delete existing.useShopFacts;
+    } else state.agents.unshift({id:randomUUID(),createdAt:new Date().toISOString(),...fields,...(property ? {property} : {}),...(useShopFacts ? {useShopFacts:true} : {})});
   } else if (type === "agent.delete") {
     const agent = findItem(state.agents, data.id, "Agent");
     if (state.campaigns.some(c => c.agentId === agent.id)) throw new ApiError("This agent is used by a saved campaign.", 409);

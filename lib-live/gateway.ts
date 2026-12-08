@@ -7,16 +7,18 @@ import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { WebSocket, WebSocketServer } from "ws";
 import { readPropertyProject } from "../lib/property-data";
-import { languages, type Language, type LiveCallReview, type LiveCarrierCharge, type PropertyProject } from "../lib/types";
+import { readShopFacts } from "../lib/shop-facts";
+import { languages, type Language, type LiveCallReview, type LiveCarrierCharge, type PropertyProject, type ShopFacts } from "../lib/types";
 import { fetchVobizCharge, readCarrierCharge } from "./carrier-charge";
 import { listVobizCallerIds } from "./carrier-numbers";
-import { openingLine, refusalGoodbye } from "./conversation-style";
+import { openingLine, refusalGoodbye, repeatLine, unheardGoodbye } from "./conversation-style";
 import { readCallReview } from "./review";
+import { shopOpeningLine } from "./shop-dialogue";
 import { createSpeechProvider, type SpeechProvider } from "./speech";
 
 type Status = "queued" | "ringing" | "connected" | "completed" | "failed" | "no-answer" | "busy";
 type Turn = { speaker: "Agent" | "Contact"; text: string };
-interface JobInput { phone: string; contactName: string; agentId: string; language: Language; brief: string; callerId?: string; property?: PropertyProject }
+interface JobInput { phone: string; contactName: string; agentId: string; language: Language; brief: string; callerId?: string; property?: PropertyProject; shop?: ShopFacts }
 interface Row { id: string; fingerprint: string; input: string; status: Status; duration: number; transcript: string; summary: string; created: number; connected: number | null; carrier: string | null }
 interface Config { token: string; origin: string; authId: string; authToken: string; from: string; database: string; maxCalls: number; enabledLanguages?: Language[] }
 
@@ -63,8 +65,9 @@ function parseJob(value: unknown): JobInput | null {
       typeof agentId !== "string" || !uuid.test(agentId) || !languages.includes(language as Language) || typeof brief !== "string" || !brief.trim() || brief.length > 8000 ||
       (callerId!==undefined && (typeof callerId!=="string" || !phone.test(callerId)))) return null;
   const property=data.property===undefined ? undefined : readPropertyProject(data.property);
-  if (property===null) return null;
-  return {phone:destination, contactName:contactName.trim(), agentId, language:language as Language, brief:brief.trim(), callerId, property};
+  const shop=data.shop===undefined ? undefined : readShopFacts(data.shop);
+  if (property===null || shop===null || (shop && property)) return null;
+  return {phone:destination, contactName:contactName.trim(), agentId, language:language as Language, brief:brief.trim(), callerId, property, shop};
 }
 class RequestError extends Error {
   constructor(readonly status: number, message: string, readonly reason?:string) { super(message); }
@@ -246,13 +249,13 @@ export function createGateway(config: Config, speech: SpeechProvider, carrierFet
         const numbers=await callerIds();
         return respond(res,200,{callerIds:numbers,defaultCallerId:numbers.includes(config.from) ? config.from : undefined});
       }
-      if (req.method === "POST" && (url.pathname === "/jobs" || url.pathname === "/jobs/property")) {
+      if (req.method === "POST" && (url.pathname === "/jobs" || url.pathname === "/jobs/property" || url.pathname === "/jobs/shop")) {
         const key = req.headers["idempotency-key"];
         if (typeof key !== "string" || !uuid.test(key)) throw new RequestError(400,"A UUID Idempotency-Key is required.");
         let data: unknown;
         try {data=JSON.parse(await requestBody(req));} catch(error) {if(error instanceof RequestError) throw error; throw new RequestError(400,"Invalid JSON.");}
         const input = parseJob(data);
-        if (!input || Boolean(input.property)!==(url.pathname==="/jobs/property")) throw new RequestError(422,"Invalid destination, contact, agent, language, brief or project.");
+        if (!input || Boolean(input.property)!==(url.pathname==="/jobs/property") || Boolean(input.shop)!==(url.pathname==="/jobs/shop")) throw new RequestError(422,"Invalid destination, agent, brief or business facts.");
         return respond(res,202,{id:await createJob(key.toLowerCase(),input)});
       }
       const reviewRoute=/^\/jobs\/([^/]+)\/review$/.exec(url.pathname);
@@ -340,13 +343,17 @@ export function createGateway(config: Config, speech: SpeechProvider, carrierFet
 
 function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, append: (turn:Turn)=>void, fail:()=>void) {
   const input = JSON.parse(job.input) as JobInput;
-  const context=input.property ? {property:input.property,recipientName:input.contactName} : undefined;
+  const context=input.property ? {property:input.property,recipientName:input.contactName} : input.shop ? {shop:input.shop} : undefined;
+  const greeting=input.shop ? shopOpeningLine(input.language,input.shop.name) : openingLine(input.language,input.property?.name);
   let recognizer: ReturnType<SpeechProvider["openRecognition"]> | undefined;
   let streamId = "";
   let generation: AbortController | undefined;
   let waiting: {id:string; text:string} | undefined;
   let closed = false;
   let goodbyeTimer: ReturnType<typeof setTimeout> | undefined;
+  let repeatTimer: ReturnType<typeof setTimeout> | undefined;
+  let awaitingTranscript = false;
+  let askedToRepeat = false;
   let turns = JSON.parse(job.transcript) as Turn[];
   const startTimer = setTimeout(() => end(true),8_000);
   const lifetime = setTimeout(() => end(false),callLimit*1000);
@@ -357,6 +364,7 @@ function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, append: (t
     if (closed) return;
     closed = true; clearTimeout(startTimer); clearTimeout(lifetime);
     clearTimeout(goodbyeTimer);
+    clearTimeout(repeatTimer);
     generation?.abort();
     try {recognizer?.close();} catch {failed=true;}
     if (failed) {
@@ -377,6 +385,11 @@ function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, append: (t
     // The answer XML hangs up when Vobiz leaves the keepCallAlive stream.
     command({event:"stop"});
     end(false);
+  }
+  function sayGoodbye(text:string) {
+    // Stop even if synthesis or the playback acknowledgment stalls.
+    goodbyeTimer=setTimeout(finishGoodbye,8_000);
+    void speak(text);
   }
   async function speak(initial?: string) {
     if (closed) return;
@@ -423,23 +436,41 @@ function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, append: (t
         streamId=start.streamId;
         clearTimeout(startTimer);
         recognizer=speech.openRecognition(input.language,{
-          onSpeechStart:interrupt,
+          onSpeechStart:() => {
+            clearTimeout(repeatTimer);
+            awaitingTranscript=true;
+            interrupt();
+          },
+          onSpeechEnd:() => {
+            if (closed || goodbyeTimer || !awaitingTranscript) return;
+            clearTimeout(repeatTimer);
+            // Give recognition time to finalize. A false start can interrupt the call without producing usable text.
+            repeatTimer=setTimeout(() => {
+              awaitingTranscript=false;
+              if (askedToRepeat) {sayGoodbye(unheardGoodbye(input.language)); return;}
+              askedToRepeat=true;
+              const retry=turns.some(turn=>turn.speaker==="Agent") ? repeatLine(input.language) : greeting;
+              void speak(retry);
+            },1500);
+          },
           onTranscript:(value:string) => {
             const text=value.trim().slice(0,4000);
             if (closed || goodbyeTimer || !text) return;
             try {
+              clearTimeout(repeatTimer);
+              awaitingTranscript=false;
+              askedToRepeat=false;
               interrupt();
               add({speaker:"Contact",text});
               const goodbye=refusalGoodbye(input.language,text);
-              // Bound the wait even if synthesis or the carrier's playback acknowledgement stalls.
-              if (goodbye) goodbyeTimer=setTimeout(finishGoodbye,8_000);
-              void speak(goodbye);
+              if (goodbye) sayGoodbye(goodbye);
+              else void speak();
             }
             catch {end(true);}
           },
           onError:() => {if (!goodbyeTimer) end(true);},
         });
-        void speak(openingLine(input.language,context?.property.name));
+        void speak(greeting);
       } else if (event.event==="media") {
         if (!recognizer || (event.streamId && event.streamId!==streamId)) throw Error("Unexpected media");
         const media=record(event.media);

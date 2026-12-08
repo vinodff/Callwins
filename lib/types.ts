@@ -12,6 +12,7 @@ export interface ShopProfile {
   name:string; kind:typeof shopKinds[number]; language:typeof shopLanguages[number];
   hours:string; address:string; services:string; priceNotes:string;
 }
+export type ShopFacts = Pick<ShopProfile,"name"|"hours"|"address"|"services"|"priceNotes">;
 export type ShopRequestStatus="open"|"done"|"opted-out";
 export const missedCallerName="Missed caller";
 export const missedCallNoMessage="The caller did not leave a message.";
@@ -35,7 +36,7 @@ export interface PropertyFollowUp {
 }
 export interface PropertyVisitSlot {id:string; agentId:string; projectName?:string; projectLocation?:string; startsAt:string}
 export interface PropertyIntakeReceipt {agentId:string; key:string; fingerprint:string; followUpId:string}
-export interface Agent { id: string; name: string; language: Language; voice: string; brief: string; createdAt: string; property?:PropertyProject }
+export interface Agent { id: string; name: string; language: Language; voice: string; brief: string; createdAt: string; property?:PropertyProject; useShopFacts?:true }
 export interface Contact { id: string; name: string; phone: string; createdAt: string; dnd: boolean; variables?: Record<string,string> }
 export const carrierStatuses = ["queued","ringing","connected","completed","failed","no-answer","busy"] as const;
 export type CarrierStatus = typeof carrierStatuses[number];
@@ -57,6 +58,7 @@ export interface LiveCall {
   summary?: string;
   review?: LiveCallReview;
   property?: PropertyProject;
+  shop?: ShopFacts;
   carrierCharge?: LiveCarrierCharge;
   carrierChargeProof?: string;
   dispatchAttempt: string;
@@ -107,7 +109,7 @@ export interface Workspace {
 }
 export interface ContactInput { name: string; phone: string; variables?:Record<string,string> }
 export type Command =
-  | { type: "agent.save"; id?: string; name: string; language: Language; voice: string; brief: string; property?: PropertyProject|null }
+  | { type: "agent.save"; id?: string; name: string; language: Language; voice: string; brief: string; property?: PropertyProject|null; useShopFacts?:boolean }
   | { type: "agent.delete" | "campaign.start" | "campaign.step" | "campaign.pause" | "campaign.retry"; id: string }
   | { type: "contact.add"; name: string; phone: string }
   | { type: "contact.dnd"; id: string; dnd: boolean }
@@ -117,7 +119,7 @@ export type Command =
   | { type: "visit.slot.add"; agentId:string; startsAt:string }
   | { type: "visit.slot.remove"; id:string }
   | { type: "followup.update"; id:string; status:PropertyFollowUpStatus; visitSlotId?:string; callbackAt?:string }
-  | { type: "shop.save"; shop:ShopProfile }
+  | { type: "shop.save"; shop:ShopProfile; baseline?:ShopProfile|null }
   | { type: "shop.practice"; scenario:ShopScenario }
   | { type: "shop.request.add"; name:string; phone:string; request:string; dueAt?:string; permissionToCall:boolean; permissionToMessage:boolean }
   | { type: "shop.request.update"; id:string; status:ShopRequestStatus; dueAt?:string; version?:number }

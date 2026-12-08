@@ -9,11 +9,11 @@ import { HeroSample } from "../components/public/HeroSample";
 import propertyDemo from "../components/public/PropertyDemo.module.css";
 
 const questions=[
-  ["How can I try a call?", "Describe a task in the agent builder, then create an account or enter a demo workspace. Save the agent and start a simulated call to see the transcript and outcome."],
+  ["How can I try a call?", "Create a workspace and save your first agent. You can then choose to practise a call and review its transcript."],
   ["Which languages are available?", "You can choose Hindi, English, Tamil, Telugu, Kannada, Malayalam, or Marathi. The voice library includes an opening line in each language."],
   ["Can I use a spreadsheet of contacts?", "Yes. Upload a CSV to rehearse a campaign, then review which contacts were reached in the simulation and what follow-up was suggested."],
   ["How do I try a real call?", "The live pilot lets approved operators call a consenting test number. Contact us to discuss setup for your business."],
-  ["Will the demo call a real phone?", "Calls in the demo are simulations. You can test agent briefs, incoming calls, campaign lists, and outcomes without contacting anyone."],
+  ["Will a practice call dial a customer?", "Practice calls run inside your workspace. Choose a live call from an approved calling setup to dial a test recipient."],
 ];
 
 export default function Home() {
@@ -23,13 +23,14 @@ export default function Home() {
       <h1>Follow up in your customer’s language.</h1>
       <p className="tp-hero-lead">Try a voice agent for enquiries, reminders, or callbacks. See what the customer said and what to do next.</p>
       <div className={propertyDemo.homeActions}>
-        <a className="bd-btn bd-btn-primary" href="#builder">Try a free practice call <ArrowRight size={16} aria-hidden="true"/></a>
+        <Link className="bd-btn bd-btn-primary" href="/signup">Create a workspace <ArrowRight size={16} aria-hidden="true"/></Link>
         <Link className="tp-text-link" href="/signup?next=%2Fworkspace%2Fshop">Set up my shop <ArrowRight size={16} aria-hidden="true"/></Link>
+        <a className="tp-text-link" href="#builder">Try a free practice call <ArrowRight size={16} aria-hidden="true"/></a>
         <Link className="tp-text-link" href="/site-visit-demo">Try a property call <ArrowRight size={16} aria-hidden="true"/></Link>
       </div></div><HeroSample/></div>
       <div className="tp-channel-strip">{channelLinks.map(({href,title,detail,icon:Icon})=><Link key={href} href={href}><span className="tp-channel-icon"><Icon size={18}/></span><span><strong>{title}</strong><small>{detail}</small></span></Link>)}</div>
       <BriefBuilder/>
-      <div className="tp-hero-foot"><span><Check size={15}/> Free demo workspace</span><i/>No card needed<i/>Simulated calls</div>
+      <div className="tp-hero-foot"><span><Check size={15}/> Private workspace</span><i/>No card needed<i/>Optional practice calls</div>
     </div></section>
     <Walkthrough/>
     <VoiceGallery/>

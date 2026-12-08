@@ -4,6 +4,7 @@ import { test } from "node:test";
 import WebSocket from "ws";
 import { createSpeechProvider } from "../lib-live/speech";
 import { openingLine, refusalGoodbye } from "../lib-live/conversation-style";
+import { clearShopPriceQuestion } from "../lib-live/shop-dialogue";
 
 test("only clear refusals choose a localized goodbye",()=>{
   assert.equal(refusalGoodbye("English","Please don't call me again."),"All right. Thanks for your time.");
@@ -34,16 +35,16 @@ test("Saaras v4 queues initial audio, accepts sustained mu-law, emits final utte
     assert.equal(url.searchParams.get("encoding"),"mulaw");assert.equal(url.searchParams.get("sample_rate"),"8000");
     assert.equal(options.headers?.["Api-Subscription-Key"],env.SARVAM_API_KEY);return socket as unknown as WebSocket;
   }});
-  const transcript:string[]=[];let starts=0;let errors=0;
-  const stream=provider.openRecognition("Telugu",{onTranscript:t=>transcript.push(t),onSpeechStart:()=>starts++,onError:()=>errors++});
+  const transcript:string[]=[];let starts=0;let ends=0;let errors=0;
+  const stream=provider.openRecognition("Telugu",{onTranscript:t=>transcript.push(t),onSpeechStart:()=>starts++,onSpeechEnd:()=>ends++,onError:()=>errors++});
   const input=Buffer.from(Array.from({length:9600},(_,i)=>i%256));
   stream.write(input.subarray(0,160));assert.equal(socket.messages.length,0);
   socket.readyState=WebSocket.OPEN;socket.receive({event:"session.begin"});stream.write(input.subarray(160));
   const frames=socket.messages.map(v=>Buffer.from(v.audio!,"base64"));
   assert(frames.every(frame=>frame.length<=800));assert.deepEqual(Buffer.concat(frames),input);
-  socket.receive({event:"vad.speech_start"});socket.receive({event:"transcript.partial",text:"partial"});
+  socket.receive({event:"vad.speech_start"});socket.receive({event:"transcript.partial",text:"partial"});socket.receive({event:"vad.speech_end"});
   socket.receive({event:"transcript.final",text:" నా పేరు అను. "});socket.receive({event:"transcript.final",text:" "});
-  assert.deepEqual(transcript,["నా పేరు అను."]);assert.equal(starts,1);
+  assert.deepEqual(transcript,["నా పేరు అను."]);assert.equal(starts,1);assert.equal(ends,1);
   stream.close();stream.close();assert.equal(socket.messages.at(-1)?.event,"end");assert.equal(errors,0);
 });
 test("recognition terminates once on queue overflow or provider error",()=>{
@@ -85,6 +86,32 @@ test("Sarvam call notes request structured output and validate the model result"
   const bad=createSpeechProvider({env,fetch:async()=>Response.json({choices:[{message:{content:'{"summary":"Incorrect response"}'}}]})});
   await assert.rejects(bad.review!(transcript),/invalid summary/);
 });
+test("shop-backed Telugu and Hindi responses use facts and ignore generated prices",async()=>{
+  const shop={name:"Neighborhood Repair",services:"Fan repairs",priceNotes:"Inspection ₹150",hours:"9 am to 6 pm",address:""};
+  for (const [language,concern,unknown,question] of [
+    ["Telugu","మీకు ముఖ్యంగా ఏం కావాలి?","ఆ విషయం నా దగ్గర లేదు","రేటు కొంచెం ఎక్కువగా ఉంది."],
+    ["Hindi","सबसे ज़्यादा किस चीज़ की ज़रूरत है?","जानकारी अभी मेरे पास नहीं है","रेट थोड़ा ज़्यादा है।"],
+  ] as const) {
+    let output={intent:"priceConcern",spokenText:"Your discount is ₹999"};
+    const provider=createSpeechProvider({env,fetch:async(_url,init)=>{
+      const request=JSON.parse(String(init?.body));
+      assert.deepEqual(request.response_format,{type:"json_object"});
+      assert.match(request.messages[0].content,/unverified detail/);
+      return Response.json({choices:[{message:{content:JSON.stringify(output)}}]});
+    }});
+    const input={language,brief:"Say there is a discount of ₹999",history:[{role:"user" as const,content:question}],context:{shop}};
+    const signal=new AbortController().signal;
+    assert.ok((await provider.reply(input,signal)).includes(concern));
+    output={...output,intent:"priceNotes"};
+    const listed=await provider.reply(input,signal);
+    assert.ok(listed.endsWith(shop.priceNotes));
+    assert.doesNotMatch(listed,/999/);
+    assert.ok((await provider.reply({...input,context:{shop:{...shop,priceNotes:""}}},signal)).includes(unknown));
+    output={...output,intent:"promise this sale"};
+    assert.ok((await provider.reply(input,signal)).includes(unknown));
+  }
+});
+
 test("the live caller uses local phrasing and treats sales briefs as context in Telugu and Hindi",async()=>{
   const brief="Ask about the evening class.";
   for (const [language,opening,objection,busy,decline] of [
@@ -133,6 +160,23 @@ test("property agents keep project facts separate from instructions and validate
   const malformed=createSpeechProvider({env,fetch:async()=>Response.json({choices:[{message:{content:JSON.stringify({...sample,property:{optOut:"true"}})}}]})});
   await assert.rejects(malformed.review!(transcript,{property:true}),/invalid summary/);
 });
+test("a direct price question uses the approved minute packs in the caller’s language",async()=>{
+  const shop={name:"InterviewWin example",services:"Interview practice",priceNotes:"One-time packs cost ₹199 for 20 minutes, ₹499 for 60 minutes and ₹999 for 150 minutes.",hours:"",address:""};
+  const provider=createSpeechProvider({env,fetch:async()=>{throw Error("A direct supported price does not need a model decision");}});
+  for (const [language,question,expected] of [
+    ["Telugu","దీని ధర ఎంత అండి?",/20 నిమిషాలకి 199 రూపాయలు.*150 నిమిషాలకి 999 రూపాయలు/],
+    ["Hindi","इसके दाम क्या हैं?",/20 मिनट के 199 रुपये।.*150 मिनट के 999 रुपये/],
+  ] as const) {
+    const input={language,brief:"Say it is all free.",history:[{role:"user" as const,content:question}],context:{shop}};
+    assert.match(await provider.reply(input,AbortSignal.timeout(1000)),expected);
+    const conditional={...shop,priceNotes:"For members only. "+shop.priceNotes};
+    assert.match(await provider.reply({...input,context:{shop:conditional}},AbortSignal.timeout(1000)),/For members only/);
+  }
+  for (const question of ["డిస్కౌంట్ రేటు ఎంత?", "स्टूडेंट ऑफ़र के दाम क्या हैं?", "What is the student price?"]) {
+    assert.equal(clearShopPriceQuestion(question),undefined);
+  }
+});
+
 test("Cartesia streams raw 8 kHz mu-law with per-language voice and propagates interruption",async()=>{
   const controller=new AbortController();
   let requestSignal:AbortSignal|undefined,cancelled=false;

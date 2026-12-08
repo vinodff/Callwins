@@ -28,13 +28,13 @@ export function Overview({ data, live }: PanelProps & {live:LiveAccess}) {
   const next=[
     {title:"Create your first voice agent",description:"Choose a language and write a short instruction, like asking a customer when they can visit.",label:"Create a voice agent",href:"/workspace/agents?new=1"},
     {title:"Try a practice call",description:"Use a sample customer to see how a call would go. CallsWins won’t dial a phone for a practice call.",label:data.agents.length===1 ? "Try a practice call" : "Choose an agent to test",href:practiceHref},
-    {title:"See how your calls went",description:"Open a conversation to read the transcript and see what to do next.",label:"Review conversations",href:"/workspace/calls"},
+    {title:"See how your calls went",description:"Open a conversation to read the transcript and see what to do next.",label:"Review conversations",href:(liveCount ?? 0)>0 ? "/workspace/calls" : "/workspace/calls?mode=practice"},
   ][step];
   const totals = [
     { label: "Voice agents", value: data.agents.length, icon: AudioLines, href: "agents" },
     { label: "Campaigns", value: data.campaigns.length, icon: Radio, href: "campaigns" },
     { label: "Contacts", value: data.contacts.length, icon: BookUser, href: "contacts" },
-    { label: "Practice calls", value: data.calls.length, icon: MessagesSquare, href: "calls" },
+    { label: "Practice calls", value: data.calls.length, icon: MessagesSquare, href: "calls?mode=practice" },
   ];
   const calls = [...data.calls].sort((a,b) => b.createdAt.localeCompare(a.createdAt)).slice(0,4);
   return <>
@@ -52,7 +52,7 @@ export function Overview({ data, live }: PanelProps & {live:LiveAccess}) {
     </section>
     <p className={`bd-muted ${styles.liveUsage}`}><InlineLink href="/workspace/shop">{data.shop ? "Open my shop" : "Set up my shop"}</InlineLink></p>
     <div className="bd-stats">{totals.map(({ label, value, icon: Icon, href }) => <Link key={href} href={"/workspace/"+href}><div><Icon size={18}/><ArrowUpRight size={15}/></div><strong>{value}</strong><span>{label}</span></Link>)}</div>
-    <section className="bd-box" aria-labelledby="recent-practice-calls"><div className="bd-box-title"><h2 id="recent-practice-calls">Recent practice calls</h2><InlineLink href="/workspace/calls">All conversations</InlineLink></div>
+    <section className="bd-box" aria-labelledby="recent-practice-calls"><div className="bd-box-title"><h2 id="recent-practice-calls">Recent practice calls</h2><InlineLink href="/workspace/calls?mode=practice">All practice calls</InlineLink></div>
       {calls.length ? calls.map(c => <Link key={c.id} className="bd-activity-row" href={"/workspace/calls?call=" + encodeURIComponent(c.id)}><span className="bd-avatar">{c.direction === "inbound" ? <ArrowDownLeft size={16}/> : <ArrowUpRight size={16}/>}</span><span><b>{c.name}</b><small>{c.agentName} · {timeStamp(c.createdAt)}</small></span><span className={"bd-pill "+c.outcome}>{outcomeLabel[c.outcome]}</span></Link>) :
       <div className="bd-subempty"><MessagesSquare size={24} aria-hidden="true"/><p>Practice results will appear here after your first sample call.</p></div>}</section>
     {live.canManageRecipients && liveCount!==null && <p className={`bd-muted ${styles.liveUsage}`}>

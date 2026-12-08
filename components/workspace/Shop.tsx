@@ -3,9 +3,11 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Bell, Check, Clock3, MessageCircle, Phone, Plus } from "lucide-react";
 import { canonicalPhone } from "../../lib/phone";
+import { shopFactLimits } from "../../lib/shop-facts";
 import { buildShopPractice } from "../../lib/shop-practice";
-import { missedCallerName, missedCallNoMessage, shopScenarios, type ShopProfile, type ShopRequest, type ShopScenario } from "../../lib/types";
+import { missedCallerName, missedCallNoMessage, shopScenarios, type ShopFacts, type ShopProfile, type ShopRequest, type ShopScenario } from "../../lib/types";
 import { ShopCallSetup } from "./ShopCallSetup";
+import { ShopWebsiteImport } from "./ShopWebsiteImport";
 import { api } from "./http";
 import { Button, Empty, Heading, Modal, type PanelProps } from "./ui";
 import styles from "./Shop.module.css";
@@ -146,9 +148,15 @@ function readableTime(value:string,language:ShopLanguage) {
   return new Intl.DateTimeFormat(locales[language],{day:"numeric",month:"short",hour:"numeric",minute:"2-digit",timeZone:"Asia/Kolkata"}).format(timestamp);
 }
 
+function factFields(shop?:ShopProfile):ShopFacts {
+  return {name:shop?.name ?? "",hours:shop?.hours ?? "",address:shop?.address ?? "",services:shop?.services ?? "",priceNotes:shop?.priceNotes ?? ""};
+}
+
 export function Shop({ data, mutate, busy, canManageRecipients }: PanelProps & {canManageRecipients:boolean}) {
   const [language,setLanguage]=useState<ShopLanguage>("English");
   const [editing,setEditing]=useState(false);
+  const [factDraft,setFactDraft]=useState(()=>factFields(data.shop));
+  const [baseline,setBaseline]=useState<ShopProfile|null>(null);
   const [scenario,setScenario]=useState<ShopScenario>("hours");
   const [preview,setPreview]=useState<ShopScenario>();
   const [savedPractice,setSavedPractice]=useState(false);
@@ -164,6 +172,8 @@ export function Shop({ data, mutate, busy, canManageRecipients }: PanelProps & {
   const [contactError,setContactError]=useState(false);
   const contactCheck=useRef(false);
   const practiceTitle=useRef<HTMLHeadingElement>(null);
+  const extraFacts=useRef<HTMLDetailsElement>(null);
+  const shopForm=useRef<HTMLFormElement>(null);
   const requestTitle=useRef<HTMLHeadingElement>(null);
   const focusPracticeAfterSave=useRef(false);
   const focusRequestsAfterStop=useRef(false);
@@ -243,6 +253,17 @@ export function Shop({ data, mutate, busy, canManageRecipients }: PanelProps & {
     setVisible(20);
   }
 
+  function draftFact(field:keyof ShopFacts,value:string) {
+    setFactDraft(current=>({...current,[field]:value}));
+  }
+
+  function applyWebsiteFacts(facts:Partial<ShopFacts>) {
+    setFactDraft(current=>({...current,...facts}));
+    if (extraFacts.current && (facts.address || facts.services || facts.priceNotes)) extraFacts.current.open=true;
+    const first=shopForm.current?.elements.namedItem(Object.keys(facts)[0] ?? "");
+    if (first instanceof HTMLElement) first.focus();
+  }
+
   async function saveShop(event:FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const values=new FormData(event.currentTarget);
@@ -251,7 +272,7 @@ export function Shop({ data, mutate, busy, canManageRecipients }: PanelProps & {
       hours:String(values.get("hours")),address:String(values.get("address")),services:String(values.get("services")),priceNotes:String(values.get("priceNotes")),
     };
     focusPracticeAfterSave.current=true;
-    if (await mutate({type:"shop.save",shop:details},t.detailsSaved)) {
+    if (await mutate({type:"shop.save",shop:details,baseline},t.detailsSaved)) {
       setEditing(false);
       setPreview(undefined);
     } else {
@@ -325,33 +346,40 @@ export function Shop({ data, mutate, busy, canManageRecipients }: PanelProps & {
       <div className={styles.sectionHead}>
         <div><h2 id="shop-profile-title">{shop && !editing ? shop.name : t.details}</h2>
           {(!shop || editing) && <p className="bd-form-note">{t.setupHelp}</p>}</div>
-        {shop && !editing && <Button secondary onClick={()=>setEditing(true)}>{t.edit}</Button>}
+        {shop && !editing && <Button secondary onClick={()=>{setFactDraft(factFields(shop));setBaseline(shop);setEditing(true);}}>{t.edit}</Button>}
       </div>
-      {!shop || editing ? <form className="bd-form" onSubmit={saveShop}>
+      {!shop || editing ? <>
+      <ShopWebsiteImport language={language} fields={factDraft} disabled={busy}
+        labels={{name:t.name,hours:t.hours,address:t.address,services:t.services,priceNotes:t.prices}}
+        onApply={applyWebsiteFacts}/>
+      <form ref={shopForm} className="bd-form" onSubmit={saveShop}>
         <div className={styles.fields}>
-          <label>{t.name}<input name="name" required maxLength={100} defaultValue={shop?.name} autoComplete="organization" /></label>
+          <label>{t.name}<input name="name" required maxLength={shopFactLimits.name} value={factDraft.name} onChange={event=>draftFact("name",event.target.value)} autoComplete="organization" /></label>
           <label>{t.kind}<select name="kind" defaultValue={shop?.kind ?? "retail"}>{kinds.map(kind=><option key={kind} value={kind}>{t[kind]}</option>)}</select></label>
           <label>{t.callLanguage}<select name="language" aria-describedby="shop-call-language-help" defaultValue={shop?.language ?? language}>
             {displayLanguages.map(item=><option key={item} value={item} lang={locales[item].split("-")[0]}>{names[item]}</option>)}
           </select><span id="shop-call-language-help" className="bd-form-note">{t.callLanguageHelp}</span></label>
-          <label>{t.hours}<input name="hours" maxLength={250} defaultValue={shop?.hours} placeholder="Mon–Sat, 10 am–7 pm" /></label>
+          <label>{t.hours}<input name="hours" maxLength={shopFactLimits.hours} value={factDraft.hours} onChange={event=>draftFact("hours",event.target.value)} placeholder="Mon–Sat, 10 am–7 pm" /></label>
         </div>
-        <details className={styles.extraFacts} open={!!shop && editing}>
+        <details ref={extraFacts} className={styles.extraFacts} open={!!shop && editing}>
           <summary>{t.address}, {t.services.toLocaleLowerCase()}, {t.prices.toLocaleLowerCase()} <span className="bd-form-note">({t.optional.toLocaleLowerCase()})</span></summary>
           <div className={styles.fields}>
-            <label>{t.address}<input name="address" maxLength={250} defaultValue={shop?.address} autoComplete="street-address" /></label>
-            <label>{t.services}<textarea name="services" rows={2} maxLength={500} defaultValue={shop?.services} /></label>
-            <label>{t.prices}<textarea name="priceNotes" rows={2} maxLength={350} defaultValue={shop?.priceNotes} /></label>
+            <label>{t.address}<input name="address" maxLength={shopFactLimits.address} value={factDraft.address} onChange={event=>draftFact("address",event.target.value)} autoComplete="street-address" /></label>
+            <label>{t.services}<textarea name="services" rows={2} maxLength={shopFactLimits.services} value={factDraft.services} onChange={event=>draftFact("services",event.target.value)} /></label>
+            <label>{t.prices}<textarea name="priceNotes" rows={2} maxLength={shopFactLimits.priceNotes} value={factDraft.priceNotes} onChange={event=>draftFact("priceNotes",event.target.value)} /></label>
           </div>
         </details>
         <div className={styles.actions}>
           <Button type="submit" busy={busy}>{t.save}</Button>
           {shop && <Button secondary disabled={busy} onClick={()=>setEditing(false)}>{t.cancel}</Button>}
         </div>
-      </form> : <dl className={styles.facts}>
+      </form></> : <dl className={styles.facts}>
         <div><dt>{t.kind}</dt><dd>{t[shop.kind]}</dd></div>
         <div><dt>{t.callLanguage}</dt><dd>{names[shop.language]}</dd></div>
         {shop.hours && <div><dt>{t.hours}</dt><dd>{shop.hours}</dd></div>}
+        {shop.address && <div><dt>{t.address}</dt><dd>{shop.address}</dd></div>}
+        {shop.services && <div><dt>{t.services}</dt><dd>{shop.services}</dd></div>}
+        {shop.priceNotes && <div><dt>{t.prices}</dt><dd>{shop.priceNotes}</dd></div>}
       </dl>}
     </section>
 

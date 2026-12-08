@@ -61,8 +61,8 @@ test("live usage includes calendar days in India, validates ranges, and omits pr
 });
 
 test("usage route requires a session and returns only the signed-in workspace's live totals",async()=>{
-  const owner=await localRegister("usage-owner@example.test","Usage owner");
-  const other=await localRegister("usage-other@example.test","Other workspace");
+  const owner=await localRegister("usage-owner@example.test","Usage owner","test call password");
+  const other=await localRegister("usage-other@example.test","Other workspace","test call password");
   localUpdate(owner.user.id,workspace=>{
     workspace.liveCalls=[liveCall({createdAt:new Date().toISOString(),gatewayId:undefined,gatewayProof:undefined})];
   });

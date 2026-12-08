@@ -159,7 +159,7 @@ export function WorkspaceApp({ section, campaignWorker }: { section: Section; ca
       return true;
     } catch (e) {
       if (e instanceof RequestError && e.status === 401) routeToLogin(); else setError(messageOf(e));
-      if (e instanceof RequestError && e.status===409 && (command.type==="shop.alert.read" || command.type==="shop.request.update")) {
+      if (e instanceof RequestError && e.status===409 && (command.type==="shop.alert.read" || command.type==="shop.request.update" || command.type==="shop.save")) {
         try {setData(await api<Workspace>("/api/workspace"));}
         catch (refreshFailure) {
           if (refreshFailure instanceof RequestError && refreshFailure.status===401) routeToLogin();
@@ -217,7 +217,7 @@ export function WorkspaceApp({ section, campaignWorker }: { section: Section; ca
         {identity && (liveCheck.state==="failed" ? <button type="button" className="bd-textlink" onClick={retryLiveCheck}>Retry call setup</button> :
           liveCheck.state==="loading" ? <span className="bd-sim" role="status">Checking call access…</span> :
           live.canManageRecipients && !live.enabled ? <Link className="bd-sim" href="/workspace/connections#phone-numbers">Add a test number</Link> :
-          <span className="bd-sim"><span className="bd-dot" aria-hidden="true"/> {live.enabled ? "Outgoing test setup" : hasShop ? "Outgoing calls in practice mode" : "Practice mode"}</span>)}
+          <span className="bd-sim"><span className="bd-dot" aria-hidden="true"/> {live.enabled ? "Live test setup" : "Calling setup needed"}</span>)}
       </div>
       <div className="bd-content">
         {section!=="shop" && missedAlerts>0 && <div className={shopStyles.alertBanner}><Bell size={20} aria-hidden="true"/>

@@ -9,6 +9,16 @@ import { checkLiveReadiness } from "../lib-live/readiness";
 const profile={id:"shop-owner",name:"Asha",email:"shop-owner@example.test"};
 const shop:ShopProfile={name:"Neighborhood Repairs",kind:"repair",language:"English",hours:"10 am to 6 pm",address:"Market Road",services:"Mixer and fan repairs",priceNotes:"Inspection ₹100"};
 
+test("applying a website draft cannot overwrite an edit saved in another tab",()=>{
+  const state=emptyWorkspace(profile);
+  mutate(state,{type:"shop.save",shop,baseline:null});
+  const baseline={...shop};
+  mutate(state,{type:"shop.save",shop:{...shop,hours:"11 am to 7 pm"},baseline});
+  assert.throws(()=>mutate(state,{type:"shop.save",shop:{...shop,services:"Website suggested service"},baseline}),{status:409});
+  assert.equal(state.shop?.hours,"11 am to 7 pm");
+  assert.equal(state.shop?.services,"Mixer and fan repairs");
+});
+
 test("shop practice uses saved facts in each supported language and asks a person to confirm unknowns",()=>{
   for (const language of shopLanguages) {
     const localized={...shop,language};

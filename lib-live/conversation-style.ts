@@ -14,6 +14,30 @@ export function openingLine(language:Language,project?:string) {
   return openings[language](project?.replace(/\s+/g," ").trim());
 }
 
+const repeatLines:Record<Language,string> = {
+  English:"I missed that. Could you say it again?",
+  Hindi:"मुझे ठीक से सुनाई नहीं दिया। फिर से कहेंगे?",
+  Telugu:"సరిగ్గా వినిపించలేదు అండి. ఒకసారి మళ్లీ చెప్తారా?",
+  Tamil:"சரியா கேட்கல. இன்னொரு தடவை சொல்ல முடியுமா?",
+  Kannada:"ಸರಿಯಾಗಿ ಕೇಳಿಸಲಿಲ್ಲ. ಮತ್ತೊಮ್ಮೆ ಹೇಳ್ತೀರಾ?",
+  Malayalam:"ശരിയായി കേട്ടില്ല. ഒന്നുകൂടി പറയാമോ?",
+  Marathi:"नीट ऐकू आलं नाही. पुन्हा सांगाल का?",
+};
+
+export function repeatLine(language:Language) { return repeatLines[language]; }
+
+const unheardGoodbyes:Record<Language,string> = {
+  English:"I still can’t hear you clearly. Thanks for your time.",
+  Hindi:"मुझे अभी भी ठीक से सुनाई नहीं दे रहा। धन्यवाद।",
+  Telugu:"ఇంకా సరిగ్గా వినిపించట్లేదండి. థాంక్స్.",
+  Tamil:"இன்னும் சரியா கேட்கல. நன்றி.",
+  Kannada:"ಇನ್ನೂ ಸರಿಯಾಗಿ ಕೇಳಿಸುತ್ತಿಲ್ಲ. ಧನ್ಯವಾದ.",
+  Malayalam:"ഇപ്പോഴും ശരിയായി കേൾക്കുന്നില്ല. നന്ദി.",
+  Marathi:"अजूनही नीट ऐकू येत नाही. धन्यवाद.",
+};
+
+export function unheardGoodbye(language:Language) { return unheardGoodbyes[language]; }
+
 const refusals = {
   English: /^(?:no )?(?:i(?:m| am) not interested|not interested|(?:please )?(?:do not|dont) call(?: me)?(?: again)?|(?:please )?stop calling(?: me)?)(?: please| thanks| thank you)?$/u,
   Hindi: /^(?:(?:मुझे )?(?:इंटरेस्ट नहीं है|दिलचस्पी नहीं है)|(?:मुझे )?नहीं चाहिए|(?:प्लीज )?(?:(?:मुझे )?(?:दोबारा |फिर से )?(?:कॉल|फ़ोन|फोन) मत (?:करना|करिए|कीजिए)|(?:कॉल|फ़ोन|फोन) करना बंद (?:करो|कीजिए)))(?: जी| धन्यवाद)?$/u,

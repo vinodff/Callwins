@@ -56,6 +56,8 @@ Published prices checked December 4, 2026. Your total depends on the Vobiz quote
 
 ## Start and place the first call
 
+For calls about a business, open **My shop**. Enter the approved facts, or paste a public URL in **Import from a website** and review the draft against the linked sources. Save the details, then turn on **Use my shop facts on live calls** for the agent. Use the agent brief to describe the purpose of the call and preferred follow-up. Missing prices, offers, and stock are referred back to the business for confirmation. Callback times from outbound shop calls are recorded in the conversation transcript.
+
 Run `npm run gateway` in the gateway environment. Its `/health` endpoint should return `{"ok":true}`. Then set `TAALPOST_ENABLE_LIVE_CALLS=true` in the app and restart it. Run `npm run dev` for local testing.
 
 Keep the same gateway database and record-signing key when changing a temporary gateway hostname. Refresh older calls once at the original hostname to upgrade their receipts before changing the address.

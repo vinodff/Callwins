@@ -10,6 +10,11 @@ const flowCookie = "taalpost_pkce";
 const recoveryCookie = "taalpost_recovery";
 const callbackPath = "/api/auth/callback";
 const resetPath = "/api/auth/reset";
+
+function fixtureDemoAvailable() {
+  return process.env.TAALPOST_E2E === "1" && !!process.env.TAALPOST_DB_PATH &&
+    process.env.TAALPOST_ENABLE_LIVE_CALLS !== "true" && !remoteMode();
+}
 export function json(value: unknown, status=200) {
   return NextResponse.json(value,{status,headers:{"Cache-Control":"private, no-store", "X-Content-Type-Options":"nosniff"}});
 }
@@ -49,7 +54,9 @@ function requestOrigin(req:Request) {
 export async function session(req:NextRequest):Promise<UserSession> {
   const access = req.cookies.get(accessCookie)?.value;
   if (remoteMode()) return remoteUser(access,req.cookies.get(refreshCookie)?.value);
-  return {user:access ? localUser(access) : null,access};
+  const user = access ? localUser(access) : null;
+  if (!user || (!hasLocalPassword(user.id) && !fixtureDemoAvailable())) return {user:null};
+  return {user,access};
 }
 export function cookies(res:NextResponse, req:NextRequest, auth:UserSession, clear=false) {
   const options = cookieOptions(req,"/",clear ? 0 : 30*86400);
@@ -137,18 +144,22 @@ export async function sign(req:NextRequest,action:string) {
     }
     return cookies(json({user:null}),req,{user:null},true);
   }
-  if (action !== "demo" && action !== "signup" && action !== "login") throw new ApiError("Unknown sign-in action.",404);
-  const email = action === "demo" ? `guest-${randomUUID()}@demo.invalid` : field(data.email,"Email",254).toLowerCase();
+  if (action === "demo" && fixtureDemoAvailable()) {
+    const auth = await localRegister(`guest-${randomUUID()}@demo.invalid`,"Demo workspace");
+    return cookies(json({user:auth.user}),req,auth);
+  }
+  if (action !== "signup" && action !== "login") throw new ApiError("Unknown sign-in action.",404);
+  const email = field(data.email,"Email",254).toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new ApiError("Enter a valid email address.");
   const password = data.password;
-  if (action !== "demo" && (typeof password !== "string" || password.length < (action === "signup" ? 8 : 1) || password.length > 128)) throw new ApiError("Enter a password between 8 and 128 characters.");
-  const name = action === "signup" ? field(data.name ?? email.split("@")[0],"Display name",100) : "Demo workspace";
+  if (typeof password !== "string" || password.length < (action === "signup" ? 8 : 1) || password.length > 128) throw new ApiError("Enter a password between 8 and 128 characters.");
+  const name = action === "signup" ? field(data.name ?? email.split("@")[0],"Display name",100) : "";
   let auth:UserSession;
   if (remoteMode()) {
-    auth = await remoteSign(action,email,typeof password === "string" ? password : "",name);
-    if (auth.user && auth.access) auth.user = (await remoteWorkspace(auth.user,auth.access,action === "demo")).data.profile;
-  } else if (action === "login") auth = await localLogin(email,password as string);
-  else auth = await localRegister(email,name,action === "demo" ? undefined : password as string);
+    auth = await remoteSign(action,email,password,name);
+    if (auth.user && auth.access) auth.user = (await remoteWorkspace(auth.user,auth.access)).data.profile;
+  } else if (action === "login") auth = await localLogin(email,password);
+  else auth = await localRegister(email,name,password);
   return cookies(json({user:auth.user,...(auth.message ? {message:auth.message} : {})}),req,auth);
 }
 export async function current(req:NextRequest) {
@@ -156,7 +167,7 @@ export async function current(req:NextRequest) {
   try {
     if (auth.user) auth.user = remoteMode() ? (await remoteWorkspace(auth.user,auth.access!)).data.profile : localWorkspace(auth.user.id).profile;
     const hosted=remoteMode();
-    const capabilities={google:googleSignInAvailable(),recovery:hosted,passwordChange:!hosted && !!auth.user && hasLocalPassword(auth.user.id)};
+    const capabilities={google:googleSignInAvailable(),recovery:hosted,passwordChange:!hosted && !!auth.user && hasLocalPassword(auth.user.id),testDemo:fixtureDemoAvailable()};
     return cookies(json({user:auth.user,mode:hosted ? "supabase" : "local",capabilities}),req,auth);
   } catch (error) {
     const res=failed(error);

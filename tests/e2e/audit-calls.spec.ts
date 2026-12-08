@@ -27,7 +27,7 @@ test("conversation links work on the current page and stay closed after dismissa
   await page.goBack();
   await expect(details.getByRole("heading",{name:"First caller"})).toBeVisible();
   await details.getByRole("button",{name:"Close dialog"}).click();
-  await expect(page).toHaveURL(/\/workspace\/calls$/);
+  await expect(page).toHaveURL(/\/workspace\/calls\?mode=practice$/);
   await page.reload();
   await expect(page.getByRole("button",{name:"View conversation with First caller"})).toBeVisible();
   await expect(details).toHaveCount(0);
@@ -45,13 +45,13 @@ test("can retry a history load and never reports no calls while the request is p
   try {
     await page.goto("/workspace/calls");
     await expect(page.getByText("Loading live calls…")).toBeVisible();
-    await expect(page.getByText("No conversations yet")).toHaveCount(0);
+    await expect(page.getByText("No live calls yet")).toHaveCount(0);
     failRequests.resolve();
     const error=page.getByRole("alert").filter({hasText:"The gateway is unavailable."});
     await expect(error).toBeVisible();
     recovered=true;
     await error.getByRole("button",{name:"Retry loading live calls"}).click();
-    await expect(page.getByRole("heading",{name:"No conversations yet"})).toBeVisible();
+    await expect(page.getByRole("heading",{name:"No live calls yet"})).toBeVisible();
   } finally { failRequests.resolve(); }
 });
 

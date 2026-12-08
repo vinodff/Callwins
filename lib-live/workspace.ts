@@ -2,6 +2,7 @@ import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto
 import { ApiError, field, phoneNumber, record } from "../lib/domain";
 import { recordPropertyFollowUp } from "../lib/property";
 import { readPropertyProject } from "../lib/property-data";
+import { readShopFacts } from "../lib/shop-facts";
 import { queueCarrierCall } from "../lib/telephony-gateway";
 import { carrierStatuses, type CarrierStatus, type LiveCall, type LiveCallView, type LiveCarrierCharge, type Profile, type Workspace } from "../lib/types";
 import { readCarrierCharge } from "./carrier-charge";
@@ -133,14 +134,16 @@ export async function submitLiveCall(user:LiveOperator, input:Record<string,unkn
     if (jobs.some(c=>c.phone===phone && !terminal(c.status))) throw new ApiError("A live request already exists for this number. Open it in Conversations.",409);
     const property=agent.property===undefined ? undefined : readPropertyProject(agent.property);
     if (property===null) throw new ApiError("Update the agent's project details before calling.");
-    jobs.unshift({id,agentId:agent.id,agentName:agent.name,language:agent.language,brief:agent.brief,name:name!,phone:phone!,callerId,property,
+    const shop=agent.useShopFacts ? readShopFacts(state.shop) : undefined;
+    if (shop===null || (shop && property)) throw new ApiError("Check this agent's approved business details before calling.");
+    jobs.unshift({id,agentId:agent.id,agentName:agent.name,language:agent.language,brief:agent.brief,name:name!,phone:phone!,callerId,property,shop,
       createdAt:new Date().toISOString(),status:"submitting",duration:0,transcript:[],dispatchLeaseUntil:Date.now()+20000,dispatchAttempt:attempt});
   });
   const call=findCall(reserved,id);
   if (call.dispatchAttempt!==attempt || call.gatewayId) return call;
   let receiptId:string;
   try {
-    const result=await queueCarrierCall({requestId:gatewayKey(user.id,call.id),agentId:call.agentId,language:call.language,brief:call.brief,contactName:call.name,phone:call.phone,callerId:call.callerId,property:call.property},send);
+    const result=await queueCarrierCall({requestId:gatewayKey(user.id,call.id),agentId:call.agentId,language:call.language,brief:call.brief,contactName:call.name,phone:call.phone,callerId:call.callerId,property:call.property,shop:call.shop},send);
     if (!jobIdPattern.test(result.id)) throw new ApiError("The carrier returned an invalid job ID.",502);
     receiptId=result.id;
   } catch (error) {

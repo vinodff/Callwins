@@ -10,7 +10,7 @@ import styles from "./PropertyWorkspace.module.css";
 
 const voices = ["Mira", "Arun", "Tara", "Kabir"];
 const greetings: Record<Language,string> = {English:"Hello! Is this a good time to speak?",Hindi:"नमस्ते जी! क्या अभी आपसे बात कर सकते हैं?",Tamil:"வணக்கம்! இப்போது பேசலாமா?",Telugu:"నమస్కారం అండి! ఇప్పుడు మాట్లాడవచ్చా?",Kannada:"ನಮಸ್ಕಾರ! ಈಗ ಮಾತನಾಡಬಹುದೇ?",Malayalam:"നമസ്കാരം! ഇപ്പോൾ സംസാരിക്കാമോ?",Marathi:"नमस्कार! आत्ता बोलायला वेळ आहे का?"};
-type Draft = { id?: string; name: string; language: Language; voice: string; brief: string; property?: PropertyProject | null };
+type Draft = { id?: string; name: string; language: Language; voice: string; brief: string; property?: PropertyProject | null; useShopFacts?:boolean };
 const blank: Draft = { name: "", language: "Hindi", voice: "Mira", brief: "" };
 const blankProject:PropertyProject = {name:"",location:"",priceGuide:"",details:"",visitNotes:""};
 const propertyPreset:Draft = {
@@ -73,7 +73,7 @@ export function Agents({ data, mutate, busy,live,onNumbersChange }: PanelProps &
     event.preventDefault(); if (!test) return;
     const form = new FormData(event.currentTarget);
     const ok = await mutate({type: "call.test", agentId: test.id, name: String(form.get("name")), phone: String(form.get("phone")), direction: form.get("direction") as Direction, scenario: form.get("scenario") as Outcome}, "Simulated conversation saved.");
-    if (ok) { setTest(null); router.push("/workspace/calls"); }
+    if (ok) { setTest(null); router.push("/workspace/calls?mode=practice"); }
   }
   return <>
     <Heading title="Voice agents" detail="Give your agent one job, choose a language, and try a practice call.">
@@ -92,6 +92,7 @@ export function Agents({ data, mutate, busy,live,onNumbersChange }: PanelProps &
         <div className={"bd-agent-banner shade-" + (i % 3)} aria-hidden><div className="bd-wave">{Array.from({length: 44}, (_, j) => <i key={j} style={{height: Math.round(9 + Math.abs(Math.cos((i+j)*.43)*Math.sin(j*.24))*54) + "px"}}/>)}</div><span className="bd-agent-glyph"><AudioLines size={21}/></span></div>
         <div className="bd-agent-info"><h2>{agent.name}</h2><div className="bd-meta"><Globe2 size={14}/>{agent.language}<span>·</span>{agent.voice}</div><p>{agent.brief}</p>
           {agent.property && <div className={styles.agentProject}><span><Building2 size={14} aria-hidden="true"/>{agent.property.name}</span><InlineLink href="/workspace/follow-ups">Open follow-ups</InlineLink></div>}
+          {agent.useShopFacts && <div className={styles.agentProject}><span>{data.shop?.name || "Shop facts"}</span><InlineLink href="/workspace/shop">View shop facts</InlineLink></div>}
           <div className="bd-card-actions"><Button secondary onClick={() => setTest(agent)}><Phone size={14}/>Practice call</Button><button className="bd-icon" onClick={() => openDraft({...agent})} aria-label={"Edit " + agent.name} title="Edit agent"><Pencil size={16}/></button><button className="bd-icon" onClick={() => setRemove(agent)} aria-label={"Delete " + agent.name} title="Delete agent"><Trash2 size={16}/></button></div>
           {(live.enabled || live.canManageRecipients) && <button className="bd-textlink bd-live-action" onClick={()=>setCarrierRequest({agent})}>Place live test call</button>}
         </div></article>)}</div>}
@@ -101,7 +102,9 @@ export function Agents({ data, mutate, busy,live,onNumbersChange }: PanelProps &
       <label>Voice<select value={draft.voice} onChange={e => setDraft({...draft, voice:e.target.value})}>{[...new Set([...voices, draft.voice])].map(voice => <option key={voice}>{voice}</option>)}</select></label></div>
       <label>Call brief<textarea required rows={5} minLength={5} maxLength={4000} aria-describedby="agent-brief-hint" value={draft.brief} onChange={e => setDraft({...draft, brief:e.target.value})} placeholder="Introduce our studio, confirm the enquiry and arrange a visit."/></label>
       <p className="bd-form-note" id="agent-brief-hint">Write in plain language. Say why the agent is calling, what it should ask, and what it should do next.</p>
-      <label className="bd-live-confirm"><input type="checkbox" checked={!!draft.property} onChange={e=>setDraft({...draft,property:e.target.checked ? {...blankProject} : null})}/>Use property project facts</label>
+      {!!data.shop && <label className="bd-live-confirm"><input type="checkbox" checked={!!draft.useShopFacts} aria-describedby="agent-shop-facts" onChange={e=>setDraft({...draft,useShopFacts:e.target.checked,property:e.target.checked ? null : draft.property})}/>Use my shop facts on live calls</label>}
+      <p className="bd-form-note" id="agent-shop-facts">{data.shop ? "The agent answers from your saved hours, address, services and prices. Your team can confirm details you leave blank." : <InlineLink href="/workspace/shop">Add approved business facts in My shop</InlineLink>}</p>
+      <label className="bd-live-confirm"><input type="checkbox" checked={!!draft.property} onChange={e=>setDraft({...draft,property:e.target.checked ? {...blankProject} : null,useShopFacts:e.target.checked ? false : draft.useShopFacts})}/>Use property project facts</label>
       {draft.property && <fieldset className={styles.projectFields}>
         <legend>Property project</legend>
         <p className="bd-form-note">Enter the facts your team approves for callers. Leave unconfirmed details blank so the agent can ask your team to check them.</p>

@@ -308,6 +308,35 @@ test("a legacy gateway cannot dial a property call with the project facts ignore
   assert.equal(rejected.gatewayId,undefined);
 });
 
+test("a shop call snapshots only its owner's saved facts and fails closed with an old gateway",async()=>{
+  const {input,update,read}=fixtures();
+  const shop={name:"Neighborhood Repair",kind:"repair" as const,language:"Telugu" as const,services:"Fan and mixer repairs",priceNotes:"Inspection ₹150",hours:"",address:""};
+  const approve=async (facts:typeof shop)=>{
+    await update(state=>{
+      mutate(state,{type:"shop.save",shop:facts});
+      mutate(state,{type:"agent.save",...state.agents[0],useShopFacts:true});
+    });
+  };
+  await approve(shop);
+  const rejected=await submitLiveCall(operator,{...input,shop:{...shop,priceNotes:"A caller cannot set a price"}},update,async(url,init)=>{
+    assert.equal(String(url),gateway+"/shop");
+    const body=JSON.parse(String(init?.body));
+    assert.deepEqual(body.shop,{name:shop.name,address:"",hours:"",services:shop.services,priceNotes:shop.priceNotes});
+    assert.equal(body.property,undefined);
+    return new Response(null,{status:404});
+  });
+  assert.equal(rejected.status,"failed");
+  assert.match(rejected.summary || "",/Update the calling gateway/);
+  assert.equal(rejected.gatewayId,undefined);
+  await approve({...shop,priceNotes:"Inspection ₹200"});
+  await submitLiveCall(operator,{...input,id:randomUUID()},update,async(url,init)=>{
+    assert.equal(String(url),gateway+"/shop");
+    assert.equal(JSON.parse(String(init?.body)).shop.priceNotes,"Inspection ₹200");
+    return json({id:"shop-test-job"});
+  });
+  assert.equal((await read()).liveCalls?.find(call=>call.id===input.id)?.shop?.priceNotes,"Inspection ₹150");
+});
+
 test("live API requires session and provisioned local identity; workspace JSON excludes gateway internals",async()=>{
   const user=await localRegister(operator.email,operator.name,"long test password");
   const cookie="taalpost_access="+user.access;
@@ -348,6 +377,10 @@ test("Supabase user lookup and token refresh accept confirmed, non-anonymous ide
       const user={...account,...traits};
       globalThis.fetch=async url=>String(url).includes("/token?") ? json({user,access_token:"access",refresh_token:"refresh"}) : json(user);
       for(const session of [await remoteUser("access"),await remoteUser(undefined,"refresh")]){
+        if ("is_anonymous" in traits) {
+          assert.deepEqual(session,{user:null});
+          continue;
+        }
         assert.equal(session.verifiedEmail,expected);
         assert.equal(liveCapabilities({...session.user!,trustedIdentity:session.verifiedEmail===true}).enabled,expected);
       }

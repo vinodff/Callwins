@@ -103,6 +103,66 @@ test("live dialing stays disabled after a caller ID outage and requires a fresh 
   await expect(dial).toBeEnabled();
 });
 
+test("a real workspace owner can link an agent to approved shop facts",async ({page})=>{
+  const email=`shop-knowledge-${crypto.randomUUID()}@example.test`;
+  const signup=await page.request.post("/api/auth/signup",{data:{name:"Shop owner",email,password:"fixture-owner-password-321"}});
+  expect(signup.ok()).toBe(true);
+  expect((await page.request.post("/api/workspace",{data:{type:"shop.save",shop:{name:"Market Road Repairs",kind:"repair",language:"Telugu"}}})).ok()).toBe(true);
+  await page.goto("/workspace/agents");
+  await page.getByRole("button",{name:"New agent"}).click();
+  const editor=page.getByRole("dialog",{name:"New voice agent"});
+  await editor.getByLabel("Agent name").fill("Repair callback");
+  await editor.getByRole("combobox",{name:"Language",exact:true}).selectOption("Telugu");
+  await editor.getByLabel("Call brief").fill("Ask the customer about their repair and what they need.");
+  await editor.getByLabel("Use property project facts").check();
+  await editor.getByLabel("Use my shop facts on live calls").check();
+  await expect(editor.getByLabel("Use property project facts")).not.toBeChecked();
+  await editor.getByRole("button",{name:"Create agent"}).click();
+  await expect(editor).toBeHidden();
+  const card=page.getByRole("article").filter({hasText:"Repair callback"});
+  await expect(card.getByText("Market Road Repairs")).toBeVisible();
+  await page.reload();
+  await card.getByRole("button",{name:"Edit Repair callback"}).click();
+  await expect(page.getByRole("dialog").getByLabel("Use my shop facts on live calls")).toBeChecked();
+});
+
+test("website details stay in the draft until the shop owner reviews and saves",async ({page})=>{
+  await page.setViewportSize({width:360,height:780});
+  const email=`shop-import-${crypto.randomUUID()}@example.test`;
+  expect((await page.request.post("/api/auth/signup",{data:{name:"Shop owner",email,password:"fixture-import-password-321"}})).ok()).toBe(true);
+  const source="https://repair.example.com/services";
+  let attempts=0;
+  await page.route("**/api/shop/website-import",async route=>{
+    expect(route.request().postDataJSON()).toEqual({url:source});
+    if (++attempts===1) return route.fulfill({status:503,json:{error:"The website could not be read."}});
+    await route.fulfill({json:{pages:[source],facts:{name:{value:"Website name",source},services:{value:"Fan repair",source},priceNotes:{value:"Fan repair from ₹450",source}}}});
+  });
+
+  await page.goto("/workspace/shop");
+  const name=page.getByRole("textbox",{name:"Shop name"});
+  await name.fill("Owner-entered name");
+  await page.getByRole("textbox",{name:"Business website"}).fill("repair.example.com/services");
+  const find=page.getByRole("button",{name:"Find shop details"});
+  await find.click();
+  await expect(page.getByRole("region",{name:"Import from a website"}).getByRole("alert")).toContainText("The website could not be read.");
+  await find.click();
+  const suggestions=page.getByRole("group",{name:"Review website details"});
+  await expect(suggestions.getByRole("link",{name:"View source · Services"})).toHaveAttribute("href",source);
+  await expect(suggestions.getByRole("checkbox",{name:/Shop name/})).not.toBeChecked();
+  await expect(suggestions.getByRole("checkbox",{name:/Services/})).toBeChecked();
+  await expect(suggestions).toContainText("Still to fill in · Opening hours, Shop address");
+  await suggestions.getByRole("button",{name:"Apply selected details"}).click();
+  await expect(name).toHaveValue("Owner-entered name");
+  await expect(page.getByRole("textbox",{name:"Services"})).toHaveValue("Fan repair");
+  const readWorkspace=async ()=>((await (await page.request.get("/api/workspace")).json()) as Workspace);
+  expect((await readWorkspace()).shop).toBeUndefined();
+  await page.getByRole("button",{name:"Save shop details"}).click();
+  await expect(page.getByRole("heading",{name:"Owner-entered name"})).toBeVisible();
+  const {shop}=await readWorkspace();
+  expect(shop).toMatchObject({name:"Owner-entered name",services:"Fan repair",priceNotes:"Fan repair from ₹450",hours:"",address:""});
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(360);
+});
+
 test("shop setup opens after email confirmation from a clean sign-in tab",async ({page,context})=>{
   const email=`shop-signup-${crypto.randomUUID()}@example.test`;
   const password="example-shop-602-passphrase";
@@ -172,7 +232,7 @@ test("an owner connects a forwarding line and handles a new missed-call alert fr
   });
   await page.goto("/workspace/shop");
   const setup=page.getByRole("region",{name:"Missed-call answering"});
-  await expect(page.getByText("Outgoing calls in practice mode",{exact:true})).toBeVisible();
+  await expect(page.getByText("Calling setup needed",{exact:true})).toBeVisible();
   await expect(setup).toContainText("assign an incoming number");
   await expect(setup).not.toContainText(assigned);
   destination=assigned;

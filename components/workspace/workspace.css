@@ -257,6 +257,8 @@
   .bd-sidebar.open { transform: none; visibility: visible; }
   .bd-shade { display: block; position: fixed; inset: 0; width: 100%; height: 100%; background: #19121f66; border: 0; z-index: 14; }
   .bd-topbar { padding: 0 13px; height: 54px; }
+  .bd-topbar > div > span, .bd-topbar > div > svg { display: none; }
+  .bd-topbar .bd-sim { white-space: normal; min-width: 0; }
   .bd-content { padding: 25px 15px 55px; }
   .bd-heading { align-items: flex-start; flex-wrap: wrap; gap: 12px; margin-bottom: 19px; }
   .bd-heading h1 { font-size: 39px; }
@@ -278,6 +280,5 @@
 }
 @media (max-width: 360px) {
   .bd-disc { display: none; }
-  .bd-topbar > div > span { display: none; }
   .bd-grid2 { grid-template-columns: 1fr; }
 }

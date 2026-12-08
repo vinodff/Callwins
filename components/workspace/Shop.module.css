@@ -65,6 +65,87 @@
   min-width: 0;
 }
 
+.websiteImport,
+.websiteReview,
+.websiteFacts {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.websiteImport {
+  padding: 14px;
+  border: 1px solid var(--bd-line);
+  border-radius: 10px;
+  background: #f9f7fc;
+}
+
+.websiteImport h3,
+.websiteReview legend {
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.websiteForm {
+  grid-template-columns: minmax(0, 360px) auto;
+  align-items: end;
+  justify-content: start;
+}
+
+.websiteForm :global(.bd-btn) {
+  min-height: 44px;
+  white-space: normal;
+}
+
+.websiteReview {
+  margin: 0;
+  padding: 10px;
+  border: 1px solid var(--bd-line);
+  border-radius: 8px;
+}
+
+.websiteFacts {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.websiteFacts li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: start;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
+.websiteFactChoice {
+  display: flex;
+  align-items: start;
+  gap: 8px;
+  min-height: 44px;
+  padding-block: 5px;
+  cursor: pointer;
+}
+
+.websiteFactChoice > input {
+  width: 18px;
+  height: 18px;
+  margin-top: 3px;
+  flex-shrink: 0;
+}
+
+.websiteFactValue,
+.websiteFactChoice small {
+  display: block;
+}
+
+@media (max-width: 550px) {
+  .websiteForm {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .facts dt {
   color: var(--bd-muted);
   font-size: 13px;

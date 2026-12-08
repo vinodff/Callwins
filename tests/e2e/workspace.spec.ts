@@ -47,6 +47,12 @@ test("takes a public brief through an outbound test and exports its conversation
   expect((await downloaded).suggestedFilename()).toBe("callswins-conversations.csv");
   await page.reload();
   await expect(page.getByRole("button",{name:"View conversation with Priya Test"})).toBeVisible();
+  await page.getByRole("link",{name:"Conversations",exact:true}).click();
+  await expect(page.getByRole("button",{name:"Live calls",exact:true})).toHaveAttribute("aria-pressed","true");
+  await expect(page.getByRole("heading",{name:"No live calls yet"})).toBeVisible();
+  await expect(page.getByRole("button",{name:"View conversation with Priya Test"})).toHaveCount(0);
+  await page.getByRole("button",{name:"Practice calls",exact:true}).click();
+  await expect(page.getByRole("button",{name:"View conversation with Priya Test"})).toBeVisible();
   await page.getByRole("button",{name:"Sign out"}).click();
   await expect(page).toHaveURL("/");
   await page.goto("/login");
@@ -93,9 +99,12 @@ test("processes a mapped CSV campaign and deduplicates an authenticated lead",as
   const accepted=await page.request.post(endpoint,{data:payload,headers});
   expect(accepted.status()).toBe(202);
   expect(await (await page.request.post(endpoint,{data:payload,headers})).json()).toEqual(await accepted.json());
-  await page.goto("/workspace/calls");
+  await page.goto("/workspace/calls?mode=practice");
   await expect(page.getByRole("button",{name:"View conversation with Webhook Test"})).toBeVisible();
   await page.getByRole("link",{name:"Instant leads"}).click();
+  await expect(page.getByRole("button",{name:"Customer enquiries"})).toHaveAttribute("aria-pressed","true");
+  await expect(page.getByRole("link",{name:/Webhook Test/})).toHaveCount(0);
+  await page.getByRole("button",{name:"Practice leads"}).click();
   await expect(page.getByRole("link",{name:/Webhook Test/})).toBeVisible();
   await page.getByLabel("Contact name").fill("Front Desk Lead");
   await page.getByLabel("Phone number").fill("+12025550136");

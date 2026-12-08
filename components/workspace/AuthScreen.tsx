@@ -7,7 +7,7 @@ import { api, messageOf } from "./http";
 import { Brand } from "./Brand";
 import { hasAgentDraft, onboardingPreset, restoreConfirmedDraft, saveDraftForConfirmation } from "./agentDraft";
 
-type AuthReply = { user?: { id: string; email?:string } | null; message?: string; url?:string; capabilities?:{google:boolean; recovery:boolean} };
+type AuthReply = { user?: { id: string; email?:string } | null; message?: string; url?:string; capabilities?:{google:boolean; recovery:boolean; testDemo?:boolean} };
 
 function destination(query: URLSearchParams, email?:string) {
   const next = query.get("next");
@@ -29,7 +29,7 @@ function destination(query: URLSearchParams, email?:string) {
 
 export function AuthScreen({ mode }: { mode: "login" | "signup" }) {
   const [formMode,setFormMode] = useState<"signup"|"login"|"forgot"|"reset">(mode);
-  const [capabilities,setCapabilities] = useState({google:false,recovery:false});
+  const [capabilities,setCapabilities] = useState<AuthReply["capabilities"]>({google:false,recovery:false});
   const signup = formMode === "signup";
   const ordinary = formMode === "signup" || formMode === "login";
   const [query, setQuery] = useState("");
@@ -102,19 +102,19 @@ export function AuthScreen({ mode }: { mode: "login" | "signup" }) {
     <section className="bd-auth-main"><Link className="bd-back" href="/"><ArrowLeft size={16} /> Back to home</Link>
       <div className="bd-auth-form"><span className="bd-auth-icon"><AudioLines size={26}/></span>
         <h1>{signup ? "Create your workspace" : formMode === "forgot" ? "Reset your password" : formMode === "reset" ? "Choose a new password" : "Welcome back"}</h1>
-        <p>{signup ? "Set up your agents and try your first conversation." : formMode === "forgot" ? "Enter your account email to request a recovery link." : formMode === "reset" ? "Set the password you will use to sign in." : "Sign in to your voice workspace."}</p>
+        <p>{signup ? "Start with an empty workspace. Add your business details and set up your first agent." : formMode === "forgot" ? "Enter your account email to request a recovery link." : formMode === "reset" ? "Set the password you will use to sign in." : "Sign in to your voice workspace."}</p>
         <form key={formMode} onSubmit={onForm} className="bd-form">
           {signup && <label>Your name<input name="name" autoComplete="name" placeholder="Asha Mehta" maxLength={80} required /></label>}
           {formMode !== "reset" && <label>Email address<input name="email" type="email" autoComplete="email" placeholder="you@company.com" maxLength={254} required /></label>}
           {formMode !== "forgot" && <label>{formMode === "reset" ? "New password" : "Password"}<input name="password" type="password" autoComplete={formMode !== "login" ? "new-password" : "current-password"} minLength={formMode !== "login" ? 8 : 1} maxLength={128} required placeholder={formMode !== "login" ? "At least 8 characters" : "Enter your password"} /></label>}
-          {formMode === "login" && capabilities.recovery && <div><button type="button" className="bd-textlink" onClick={()=>{setError("");setNotice("");setFormMode("forgot");}}>Forgot password?</button></div>}
+          {formMode === "login" && capabilities?.recovery && <div><button type="button" className="bd-textlink" onClick={()=>{setError("");setNotice("");setFormMode("forgot");}}>Forgot password?</button></div>}
           {error && <div className="bd-alert" role="alert">{error}</div>}
           {notice && <div className="bd-notice" role="status">{notice}</div>}
           <button className="bd-btn bd-primary full" disabled={!ready || !!busy}>{busy === formMode ? <LoaderCircle className="bd-spin" size={16}/> : null}{signup ? "Create account" : formMode === "forgot" ? "Send recovery email" : formMode === "reset" ? "Save new password" : "Sign in"}<ArrowRight size={16}/></button>
         </form>
-        {ordinary ? <><div className="bd-or"><span>or</span></div>
-        {capabilities.google && <button className="bd-btn bd-secondary full bd-google" onClick={google} disabled={!ready || !!busy}>Continue with Google</button>}
-        <button className="bd-btn bd-secondary full" onClick={() => void submit("demo", {})} disabled={!ready || !!busy}>{busy === "demo" ? <LoaderCircle className="bd-spin" size={15}/> : <Play size={15}/>} Try a demo workspace</button>
+        {ordinary ? <>{(capabilities?.google || capabilities?.testDemo) && <div className="bd-or"><span>or</span></div>}
+        {capabilities?.google && <button className="bd-btn bd-secondary full bd-google" onClick={google} disabled={!ready || !!busy}>Continue with Google</button>}
+        {capabilities?.testDemo && <button className="bd-btn bd-secondary full" onClick={() => void submit("demo", {})} disabled={!ready || !!busy}>{busy === "demo" ? <LoaderCircle className="bd-spin" size={15}/> : <Play size={15}/>} Try a demo workspace</button>}
         <p className="bd-auth-switch">{signup ? "Already have an account? " : "New to CallsWins? "}<Link href={(signup ? "/login" : "/signup") + query}>{signup ? "Sign in" : "Create an account"}</Link></p></> : <p className="bd-auth-switch"><button type="button" className="bd-textlink" onClick={()=>{setFormMode("login");setNotice("");setError("");setQuery("");window.history.replaceState(null,"","/login");}}>Return to sign in</button></p>}
       </div>
     </section>

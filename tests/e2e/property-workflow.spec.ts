@@ -39,10 +39,10 @@ test("a property agent turns practice and consented enquiries into separate visi
   await expect(trial.getByText("Visit booked",{exact:true})).toBeVisible();
 
   await page.getByRole("link",{name:"Instant leads",exact:true}).click();
+  await expect(page.getByRole("button",{name:"Customer enquiries"})).toHaveAttribute("aria-pressed","true");
   await page.getByLabel("Voice agent").selectOption({label:"Property enquiry agent"});
   await page.getByLabel("Contact name").fill("Website Buyer");
   await page.getByLabel("Phone number").fill("+12025550103");
-  await page.getByLabel("What should happen?").selectOption("inbox");
   await page.getByRole("checkbox",{name:"The person agreed to receive a callback."}).check();
   await page.getByRole("button",{name:"Save property enquiry"}).click();
   const actual=page.getByRole("article").filter({hasText:"Website Buyer"});

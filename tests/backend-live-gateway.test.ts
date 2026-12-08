@@ -21,10 +21,15 @@ const property={name:"Example Heights",location:"Kompally",priceGuide:"From ₹7
 const propertyReview={...review,property:{callbackTime:"Saturday morning"}};
 async function start(database=":memory:", uncertain=false, inventory?:()=>Response | Promise<Response>) {
   const carrier:CarrierRequest[]=[];
-  const fixture:{callbacks?:RecognitionCallbacks;buffers:Buffer[];closed:boolean;prompts:string[];spoken:string[];context?:Parameters<SpeechProvider["reply"]>[0]["context"];reviews:number}={buffers:[],closed:false,prompts:[],spoken:[],reviews:0};
+  const fixture:{callbacks?:RecognitionCallbacks;buffers:Buffer[];closed:boolean;prompts:string[];spoken:string[];context?:Parameters<SpeechProvider["reply"]>[0]["context"];replies?:ReadonlyMap<string,string>;reviews:number}={buffers:[],closed:false,prompts:[],spoken:[],reviews:0};
   const speech: SpeechProvider={
     openRecognition(_language,callbacks) {fixture.callbacks=callbacks; return {write:audio=>fixture.buffers.push(audio),close:()=>{fixture.closed=true;}};},
-    async reply({history,context}) {fixture.prompts.push(history[history.length-1].content); fixture.context=context; return "Fixture response";},
+    async reply({history,context}) {
+      const prompt=history.at(-1)!.content;
+      fixture.prompts.push(prompt);
+      fixture.context=context;
+      return fixture.replies?.get(prompt) ?? "Fixture response";
+    },
     async *synthesize(text) {fixture.spoken.push(text);yield Buffer.alloc(640,255);},
     async review(turns,context) {
       fixture.reviews++;
@@ -32,7 +37,7 @@ async function start(database=":memory:", uncertain=false, inventory?:()=>Respon
       return context?.property ? propertyReview : review;
     },
   };
-  const gateway=createGateway({...config,database,enabledLanguages:["Hindi"]},speech,async (url,options)=>{
+  const gateway=createGateway({...config,database,enabledLanguages:["Telugu","Hindi"]},speech,async (url,options)=>{
     const address=new URL(String(url));
     if (address.pathname.endsWith("/numbers")) {
       assert.equal(address.searchParams.get("include_subaccounts"),"false");
@@ -287,6 +292,117 @@ test("a clear refusal plays one goodbye, saves the caller's request and ends the
     assert.deepEqual(result.transcript.slice(-2),[{speaker:"Contact",text:refusal},{speaker:"Agent",text:"ठीक है, शुक्रिया।"}]);
   } finally {await g.gateway.close();}
 });
+test("a Telugu then Hindi call clears an interrupted reply and recovers when no words were recognized", {timeout:12000},async () => {
+  const cases=[
+    {language:"Telugu",opening:/ఏఐ అసిస్టెంట్/,repeat:"సరిగ్గా వినిపించలేదు అండి. ఒకసారి మళ్లీ చెప్తారా?",
+      turns:[
+        ["రేటు కొంచెం ఎక్కువే అండి.","అర్థమైంది అండి. మీరు ఎంత బడ్జెట్‌లో చూస్తున్నారు?"],
+        ["ఇవాళ స్టాక్ ఉందా?","స్టాక్ సంగతి నా దగ్గర లేదు అండి. షాప్‌లో వాళ్లను అడిగి చెప్పమంటారా?"],
+        ["ఇప్పుడు కుదరదు, రేపు ఆరు గంటలకు కాల్ చేయండి.","సరే అండి. రేపు ఆరు గంటలు అని నోట్ చేసుకుంటాను."],
+      ],refusal:"నాకు వద్దండి.",goodbye:"సరేనండి, థాంక్స్."},
+    {language:"Hindi",opening:/एआई असिस्टेंट/,repeat:"मुझे ठीक से सुनाई नहीं दिया। फिर से कहेंगे?",
+      turns:[
+        ["रेट थोड़ा ज़्यादा लग रहा है।","समझ में आया। कितना बजट सोचा है आपने?"],
+        ["क्या आज स्टॉक है?","मेरे पास स्टॉक की जानकारी नहीं है। क्या आप दुकान की टीम से बात करना चाहेंगे?"],
+        ["अभी समय नहीं है। कल छह बजे कॉल करना।","ठीक है, कल छह बजे। मैं टीम के लिए नोट कर लेता हूँ।"],
+      ],refusal:"नहीं चाहिए।",goodbye:"ठीक है, शुक्रिया।"},
+  ] as const;
+  for (const example of cases) {
+    const g=await start();
+    try {
+      g.fixture.replies=new Map<string,string>(example.turns);
+      const {id}=await (await g.submit(randomUUID(),{...input,language:example.language})).json();
+      const call=g.carrier[0];
+      const xml=await (await g.webhook(call.answer_url)).text();
+      const target=xml.match(/<Stream[^>]*>([^<]+)<\/Stream>/)?.[1];
+      assert.ok(target);
+      const ws=new WebSocket(g.localUrl(target,true));
+      const messages:{event:string;name?:string}[]=[];
+      ws.on("message",raw=>messages.push(JSON.parse(raw.toString())));
+      async function nextEvent(event:string, from:number) {
+        for (let attempt=0;attempt<300;attempt++) {
+          const next=messages.slice(from).find(message=>message.event===event);
+          if (next) return next;
+          await new Promise(resolve=>setTimeout(resolve,10));
+        }
+        throw Error(`No ${event} on the ${example.language} call`);
+      }
+      const played=(name:string|undefined)=>ws.send(JSON.stringify({event:"playedStream",name}));
+      async function confirmPlayback(name:string|undefined) {
+        const pong=once(ws,"pong",{signal:AbortSignal.timeout(3000)});
+        played(name);
+        ws.ping();
+        await pong;
+      }
+      await once(ws,"open");
+      const closed=once(ws,"close");
+      ws.send(JSON.stringify({event:"start",start:{streamId:randomUUID(),callId:carrierId,mediaFormat:{encoding:"audio/x-mulaw",sampleRate:8000}}}));
+      await confirmPlayback((await nextEvent("checkpoint",0)).name);
+      assert.match(g.fixture.spoken[0],example.opening);
+      const recognition=g.fixture.callbacks!;
+      let from=messages.length;
+      recognition.onTranscript(example.turns[0][0]);
+      const interrupted=await nextEvent("checkpoint",from);
+      assert.equal(g.fixture.spoken.at(-1),example.turns[0][1]);
+      from=messages.length;
+      recognition.onSpeechStart();
+      await nextEvent("clearAudio",from);
+      played(interrupted.name);
+      const endedAt=performance.now();
+      recognition.onSpeechEnd!();
+      await confirmPlayback((await nextEvent("checkpoint",from)).name);
+      assert.ok(performance.now()-endedAt>=1400);
+      assert.equal(g.fixture.spoken.at(-1),example.repeat);
+      assert.equal(g.fixture.prompts.length,1);
+
+      for (const [question,expected] of example.turns.slice(1)) {
+        from=messages.length;
+        recognition.onTranscript(question);
+        await confirmPlayback((await nextEvent("checkpoint",from)).name);
+        assert.equal(g.fixture.spoken.at(-1),expected);
+      }
+      from=messages.length;
+      recognition.onTranscript(example.refusal);
+      played((await nextEvent("checkpoint",from)).name);
+      await closed;
+      assert.deepEqual(g.fixture.prompts,example.turns.map(([question])=>question));
+      assert.equal(messages.filter(message=>message.event==="stop").length,1);
+      assert.equal(g.fixture.spoken.at(-1),example.goodbye);
+      assert.equal((await g.get(id)).transcript.some(turn=>turn.text===example.turns[0][1]),false);
+    } finally {await g.gateway.close();}
+  }
+});
+test("a second unclear utterance ends the call after a localized goodbye",async () => {
+  const g=await start();
+  try {
+    await g.submit(randomUUID(),{...input,language:"Telugu"});
+    const xml=await (await g.webhook(g.carrier[0].answer_url)).text();
+    const target=xml.match(/wss:\/\/[^<]+/)![0].replaceAll("&amp;","&");
+    const ws=new WebSocket(g.localUrl(target,true));
+    await once(ws,"open");
+    const done=once(ws,"close",{signal:AbortSignal.timeout(10000)});
+    ws.on("message",raw=>{
+      const event=JSON.parse(raw.toString());
+      if(event.event==="checkpoint") {
+        ws.send(JSON.stringify({event:"playedStream",name:event.name}));
+        if(g.fixture.spoken.length<3) {
+          ws.once("pong",()=>{
+            g.fixture.callbacks!.onSpeechStart?.();
+            g.fixture.callbacks!.onSpeechEnd?.();
+          });
+          ws.ping();
+        }
+      }
+    });
+    ws.send(JSON.stringify({event:"start",start:{streamId:randomUUID(),callId:carrierId,mediaFormat:{encoding:"audio/x-mulaw",sampleRate:8000}}}));
+    await done;
+    assert.equal(g.fixture.spoken.length,3);
+    assert.match(g.fixture.spoken[1],/మళ్లీ చెప్తారా/);
+    assert.match(g.fixture.spoken[2],/వినిపించట్లేదండి/);
+    assert.deepEqual(g.fixture.prompts,[]);
+  } finally { await g.gateway.close(); }
+});
+
 test("ringing calls report busy and unanswered carrier outcomes",async () => {
   const g=await start();
   try {

@@ -201,8 +201,8 @@ test("carrier route delivers one permissioned callback and owner alert to the as
     process.env.TAALPOST_DB_PATH = join(mkdtempSync(join(tmpdir(), "callswins-forwarded-")), "test.sqlite");
     process.env.TAALPOST_PUBLIC_ORIGIN = config.origin;
     process.env.VOBIZ_AUTH_TOKEN = config.token;
-    const owner = await localRegister("owner@example.test", "Shop owner");
-    const other = await localRegister("neighbor@example.test", "Nearby shop");
+    const owner = await localRegister("owner@example.test", "Shop owner", "test shop password");
+    const other = await localRegister("neighbor@example.test", "Nearby shop", "test shop password");
     localUpdate(owner.user.id, state => mutate(state, { type: "shop.save", shop: {
       name: "Sam & Ravi", language: "English", kind: "repair", hours: "9 am to 5 pm", address: "", services: "", priceNotes: "",
     } }));
