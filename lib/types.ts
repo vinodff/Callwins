@@ -4,6 +4,19 @@ export const outcomes = ["interested", "callback", "declined", "no-answer"] as c
 export type Outcome = (typeof outcomes)[number];
 export type Direction = "inbound" | "outbound";
 export interface Profile { id: string; email: string; name: string }
+export const shopKinds=["retail","salon","repair","other"] as const;
+export const shopLanguages=["English","Hindi","Telugu"] as const;
+export const shopScenarios=["hours","services","unknown","booking","human"] as const;
+export type ShopScenario=typeof shopScenarios[number];
+export interface ShopProfile {
+  name:string; kind:typeof shopKinds[number]; language:typeof shopLanguages[number];
+  hours:string; address:string; services:string; priceNotes:string;
+}
+export type ShopRequestStatus="open"|"done"|"opted-out";
+export interface ShopRequest {
+  id:string; name:string; phone?:string; request:string; source:"manual"|"practice"; createdAt:string;
+  dueAt?:string; status:ShopRequestStatus; permissionToCall:boolean; permissionToMessage:boolean; completedAt?:string;
+}
 export interface PropertyProject { name:string; location:string; priceGuide:string; details:string; visitNotes:string }
 export interface PropertyLeadDetails { budget?:string; preferredArea?:string; timeline?:string; preferredVisit?:string; callbackTime?:string; optOut?:boolean; needsHuman?:boolean }
 export const propertyFollowUpStatuses=["open","callback","booked","attended","closed"] as const;
@@ -82,6 +95,8 @@ export interface Workspace {
   propertyFollowUps?: PropertyFollowUp[];
   propertyVisitSlots?: PropertyVisitSlot[];
   propertyIntakeReceipts?: PropertyIntakeReceipt[];
+  shop?:ShopProfile;
+  shopRequests?:ShopRequest[];
 }
 export interface ContactInput { name: string; phone: string; variables?:Record<string,string> }
 export type Command =
@@ -95,5 +110,9 @@ export type Command =
   | { type: "visit.slot.add"; agentId:string; startsAt:string }
   | { type: "visit.slot.remove"; id:string }
   | { type: "followup.update"; id:string; status:PropertyFollowUpStatus; visitSlotId?:string; callbackAt?:string }
+  | { type: "shop.save"; shop:ShopProfile }
+  | { type: "shop.practice"; scenario:ShopScenario }
+  | { type: "shop.request.add"; name:string; phone:string; request:string; dueAt?:string; permissionToCall:boolean; permissionToMessage:boolean }
+  | { type: "shop.request.update"; id:string; status:ShopRequestStatus; dueAt?:string }
   | { type: "profile.save"; name: string }
   | { type: "integration.rotate" };

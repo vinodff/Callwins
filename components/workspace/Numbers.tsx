@@ -23,6 +23,7 @@ export function useCallerIds() {
   },[attempt]);
   function refresh() {
     setError("");
+    setData(undefined);
     setLoading(true);
     setAttempt(previous => previous + 1);
   }

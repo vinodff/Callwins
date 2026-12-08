@@ -19,7 +19,7 @@ function conversationDuration(status:LiveCall["status"], duration:number) {
   return status==="busy" || status==="no-answer" ? 0 : duration;
 }
 
-function gatewayUrl() {
+export function gatewayUrl() {
   let url:URL;
   try { url = new URL(process.env.TAALPOST_TELEPHONY_URL || ""); }
   catch { throw new ApiError("The live telephony gateway URL is missing or invalid.",503); }

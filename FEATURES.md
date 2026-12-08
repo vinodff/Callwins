@@ -24,6 +24,9 @@ The inventory follows Outpero's public product and pricing descriptions. Its sig
 | 18 | P2 | Carrier compliance and dispatch recovery | Approved test destinations and same-request retry for an uncertain receipt. | Production carrier route and registration. |
 | 19 | P0 | Telugu property-enquiry agent and public demo | Editable project facts, guided practice, and structured notes after an approved property test syncs. | Updated calling gateway for live property tests. |
 | 20 | P0 | Property follow-up inbox and site visit schedule | Consented website enquiries, requested callbacks, 30-minute reservations, rescheduling, and attendance. Practice and real reservations are separate. | Live carrier tests still use approved numbers. Booking is inside CallsWins. |
+| 21 | P0 | My shop setup and incoming practice | Guided shop details and five practice situations in English, Hindi, and Telugu. | Runs inside CallsWins. Incoming carrier routing is separate. |
+| 22 | P0 | Shop callback requests | Manual customer requests, due and overdue times, opt-outs, and consented callbacks or WhatsApp drafts. | Owners send their own messages. Automatic missed-call capture and notifications are pending. |
+| 23 | P0 | Live test connection check | Approved operators can check the connection. The dialer blocks new live tests when caller ID verification fails. | Live carrier credentials and reachable gateway. |
 
 All three migrations were exercised on isolated PostgreSQL 18.4 and applied to hosted Supabase. Hosted checks confirmed guest sign-in, persisted lead intake and workspace isolation. The Vobiz outbound path has completed a live test. The additional number and review workflows are exercised with provider fixtures.
 
@@ -50,3 +53,7 @@ Live lead-triggered calling, live bulk campaigns, and delivery to calendar or CR
 For a website integration, send `mode: "property-enquiry"`, `name`, `phone`, and `permissionToCall: true`. The form can also send `source`, `budget`, `preferredArea`, or `timeline`. Set the `X-Lead-Secret` header from your server and use the same `Idempotency-Key` for retries of that submission. The accepted response includes `followUpId`.
 
 The reservation records the agreed time inside CallsWins. Buyer confirmations, Google Calendar sync, and automatic outbound callbacks require a separate connection. For the pilot, compare attended visits per 100 eligible enquiries with the team's usual follow-up.
+
+## My shop
+
+From the homepage choose **Set up my shop**. Save the shop's details, practise an incoming question, then use **Customer requests** for callbacks that need attention. Practice requests stay in their own view. See the [local-shop research and remaining priorities](LOCAL-SHOP-RESEARCH.md).

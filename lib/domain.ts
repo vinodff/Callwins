@@ -1,8 +1,9 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { canonicalPhone } from "./phone";
-import { languages, outcomes, propertyFollowUpStatuses, type Agent, type Campaign, type Contact, type Direction, type Outcome, type Profile, type Workspace } from "./types";
+import { languages, outcomes, propertyFollowUpStatuses, shopKinds, shopLanguages, shopScenarios, type Agent, type Campaign, type Contact, type Direction, type Outcome, type Profile, type ShopRequest, type Workspace } from "./types";
 import { contactHasOptedOut, recordPracticePropertyFollowUp, recordPropertyEnquiry } from "./property";
 import { readPropertyProject } from "./property-data";
+import { buildShopPractice } from "./shop-practice";
 import { simulatedProvider } from "./simulation";
 
 export class ApiError extends Error {
@@ -307,6 +308,80 @@ function updatePropertyFollowUp(state:Workspace,data:Record<string,unknown>) {
   followUp.updatedAt=new Date().toISOString();
 }
 
+function saveShop(state:Workspace,value:unknown) {
+  const shop=record(value);
+  state.shop={name:field(shop.name,"Shop name",100),kind:choice(shop.kind,shopKinds,"business type"),language:choice(shop.language,shopLanguages,"practice language"),
+    hours:field(shop.hours ?? "","Opening hours",250,0),address:field(shop.address ?? "","Shop address",250,0),
+    services:field(shop.services ?? "","Services",500,0),priceNotes:field(shop.priceNotes ?? "","Price information",350,0)};
+}
+
+function shopRequestTime(value:unknown) {
+  if (value===undefined) return;
+  const time=field(value,"Callback time",35);
+  const millis=Date.parse(time);
+  if (!Number.isFinite(millis) || new Date(millis).toISOString()!==time) throw new ApiError("Choose a valid date and time for the callback.");
+  return time;
+}
+
+function addShopRequest(state:Workspace,request:Omit<ShopRequest,"id"|"createdAt"|"status">) {
+  const requests=state.shopRequests ??= [];
+  if (requests.some(row=>row.status==="open" && row.name===request.name && row.source===request.source &&
+      row.phone===request.phone && row.request===request.request && row.dueAt===request.dueAt &&
+      row.permissionToCall===request.permissionToCall && row.permissionToMessage===request.permissionToMessage)) return false as const;
+  requests.unshift({...request,id:randomUUID(),createdAt:new Date().toISOString(),status:"open"});
+}
+
+export function prepareShopContact(state:Workspace,id:unknown,channel:unknown) {
+  if (channel!=="call" && channel!=="whatsapp") throw new ApiError("Choose a contact method.");
+  const row=findItem(state.shopRequests ?? [],field(id,"Customer request",100),"Customer request");
+  const phone=row.phone && canonicalPhone(row.phone);
+  if (!state.shop || row.source!=="manual" || row.status!=="open" || !phone || contactHasOptedOut(state,phone) ||
+      !(channel==="call" ? row.permissionToCall : row.permissionToMessage)) {
+    throw new ApiError("Contact permission is unavailable for this request. Refresh the request before trying again.",409);
+  }
+  return {phone,shopName:state.shop.name};
+}
+
+function updateShop(state:Workspace,action:string,data:Record<string,unknown>) {
+  if (action==="shop.save") return saveShop(state,data.shop);
+  if (!state.shop) throw new ApiError("Save your shop details first.",409);
+  if (action==="shop.practice") {
+    const scenario=choice(data.scenario,shopScenarios,"practice scenario");
+    const {request}=buildShopPractice(state.shop,scenario);
+    if (!request) throw new ApiError("This practice call does not need a reply.",409);
+    return addShopRequest(state,{name:"Sample customer",request,source:"practice",permissionToCall:false,permissionToMessage:false});
+  }
+  if (action==="shop.request.add") {
+    const phone=phoneNumber(data.phone);
+    if (contactHasOptedOut(state,phone)) throw new ApiError("This customer asked you to stop contacting them.",409);
+    return addShopRequest(state,{name:field(data.name,"Customer name",100),phone,request:field(data.request,"Customer request",400),source:"manual",
+      dueAt:shopRequestTime(data.dueAt),permissionToCall:data.permissionToCall===true,permissionToMessage:data.permissionToMessage===true});
+  }
+  if (action!=="shop.request.update") throw new ApiError("Unknown shop action.");
+  const requests=state.shopRequests ?? [];
+  const row=findItem(requests,data.id,"Customer request");
+  const status=choice(data.status,["open","done","opted-out"] as const,"request status");
+  if (row.status==="opted-out" && status!=="opted-out") throw new ApiError("This customer asked you to stop contacting them.",409);
+  if (status==="open" && row.phone && contactHasOptedOut(state,row.phone)) throw new ApiError("This customer asked you to stop contacting them.",409);
+  if (status==="opted-out") {
+    if (row.source!=="manual" || !row.phone) throw new ApiError("Practice requests have no customer phone number.",409);
+    const contact=state.contacts.find(contact=>contact.phone===row.phone);
+    if (contact) contact.dnd=true;
+    else if (state.contacts.length<5000) contactFor(state,row.name,row.phone).dnd=true;
+    for (const request of requests) {
+      if (request.phone!==row.phone || request.source!=="manual") continue;
+      request.permissionToCall=false;
+      request.permissionToMessage=false;
+      if (request.status!=="done" || request===row) request.status="opted-out";
+    }
+    return;
+  }
+  if (status==="open" && data.dueAt!==undefined) row.dueAt=shopRequestTime(data.dueAt);
+  if (status==="open") delete row.completedAt;
+  else row.completedAt ??= new Date().toISOString();
+  row.status=status;
+}
+
 /** Mutates a private copy. The repository commits it atomically only after this returns. */
 export function mutate(state: Workspace, raw: unknown) {
   const data = record(raw);
@@ -342,6 +417,7 @@ export function mutate(state: Workspace, raw: unknown) {
   } else if (type === "visit.slot.add") addVisitSlot(state,data);
   else if (type === "visit.slot.remove") removeVisitSlot(state,data.id);
   else if (type === "followup.update") updatePropertyFollowUp(state,data);
+  else if (type.startsWith("shop.")) return updateShop(state,type,data);
   else if (type === "integration.rotate") state.leadSecret = newSecret();
   else if (type === "profile.save") state.profile.name = field(data.name, "Display name", 100);
   else throw new ApiError("Unknown workspace action.");

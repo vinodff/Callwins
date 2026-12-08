@@ -50,6 +50,7 @@ export function Overview({ data, live }: PanelProps & {live:LiveAccess}) {
         </li>)}
       </ol>
     </section>
+    <p className={`bd-muted ${styles.liveUsage}`}><InlineLink href="/workspace/shop">{data.shop ? "Open my shop" : "Set up my shop"}</InlineLink></p>
     <div className="bd-stats">{totals.map(({ label, value, icon: Icon, href }) => <Link key={href} href={"/workspace/"+href}><div><Icon size={18}/><ArrowUpRight size={15}/></div><strong>{value}</strong><span>{label}</span></Link>)}</div>
     <section className="bd-box" aria-labelledby="recent-practice-calls"><div className="bd-box-title"><h2 id="recent-practice-calls">Recent practice calls</h2><InlineLink href="/workspace/calls">All conversations</InlineLink></div>
       {calls.length ? calls.map(c => <Link key={c.id} className="bd-activity-row" href={"/workspace/calls?call=" + encodeURIComponent(c.id)}><span className="bd-avatar">{c.direction === "inbound" ? <ArrowDownLeft size={16}/> : <ArrowUpRight size={16}/>}</span><span><b>{c.name}</b><small>{c.agentName} · {timeStamp(c.createdAt)}</small></span><span className={"bd-pill "+c.outcome}>{outcomeLabel[c.outcome]}</span></Link>) :

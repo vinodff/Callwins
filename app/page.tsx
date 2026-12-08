@@ -24,6 +24,7 @@ export default function Home() {
       <p className="tp-hero-lead">Try a voice agent for enquiries, reminders, or callbacks. See what the customer said and what to do next.</p>
       <div className={propertyDemo.homeActions}>
         <a className="bd-btn bd-btn-primary" href="#builder">Try a free practice call <ArrowRight size={16} aria-hidden="true"/></a>
+        <Link className="tp-text-link" href="/signup?next=%2Fworkspace%2Fshop">Set up my shop <ArrowRight size={16} aria-hidden="true"/></Link>
         <Link className="tp-text-link" href="/site-visit-demo">Try a property call <ArrowRight size={16} aria-hidden="true"/></Link>
       </div></div><HeroSample/></div>
       <div className="tp-channel-strip">{channelLinks.map(({href,title,detail,icon:Icon})=><Link key={href} href={href}><span className="tp-channel-icon"><Icon size={18}/></span><span><strong>{title}</strong><small>{detail}</small></span></Link>)}</div>

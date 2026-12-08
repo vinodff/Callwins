@@ -5,13 +5,14 @@ import Link from "next/link";
 import { ArrowLeft, ArrowRight, AudioLines, LoaderCircle, Play } from "lucide-react";
 import { api, messageOf } from "./http";
 import { Brand } from "./Brand";
-import { hasAgentDraft, propertyPresetPath, restoreConfirmedDraft, saveDraftForConfirmation } from "./agentDraft";
+import { hasAgentDraft, onboardingPreset, restoreConfirmedDraft, saveDraftForConfirmation } from "./agentDraft";
 
 type AuthReply = { user?: { id: string; email?:string } | null; message?: string; url?:string; capabilities?:{google:boolean; recovery:boolean} };
 
 function destination(query: URLSearchParams, email?:string) {
   const next = query.get("next");
-  if (next===propertyPresetPath) return restoreConfirmedDraft(email,true) || next;
+  const preset=onboardingPreset(next);
+  if (preset && next) return restoreConfirmedDraft(email,preset) || next;
   if (next && next.length<=1200 && /^\/workspace(?:\/[a-z-]+)?(?:\?[^#\\\r\n]*)?$/.test(next)) return next;
   if (query.get("draft")==="1") return hasAgentDraft(email) ? "/workspace/agents?draft=1" : restoreConfirmedDraft(email) || "/workspace";
   const draft = new URLSearchParams();
@@ -67,8 +68,11 @@ export function AuthScreen({ mode }: { mode: "login" | "signup" }) {
       else if (kind === "reset") {window.history.replaceState(null,"","/login");setQuery("");setFormMode("login");setNotice(response.message || "Password updated. Sign in with your new password.");setBusy("");}
       else if (response.user) window.location.assign(destination(new URLSearchParams(query),response.user.email));
       else {
-        const saved=kind==="signup" && typeof body.email==="string" && saveDraftForConfirmation(body.email,new URLSearchParams(query));
-        const draftNotice=saved==="browser" ? " Your agent draft will be here when you sign in on this browser." : saved==="tab" ? " Keep this tab open and sign in here to recover your agent draft." : "";
+        const params=new URLSearchParams(query);
+        const saved=kind==="signup" && typeof body.email==="string" && saveDraftForConfirmation(body.email,params);
+        const draftNotice=onboardingPreset(params.get("next"))==="shop"
+          ? saved==="browser" ? " Your shop setup will open when you sign in on this browser." : saved==="tab" ? " Keep this tab open and sign in here to continue shop setup." : ""
+          : saved==="browser" ? " Your agent draft will be here when you sign in on this browser." : saved==="tab" ? " Keep this tab open and sign in here to recover your agent draft." : "";
         setNotice((response.message || "Check your email to finish creating your account.")+draftNotice);
         setBusy("");
       }

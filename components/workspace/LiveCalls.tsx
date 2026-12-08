@@ -34,16 +34,18 @@ export function LiveDial({agent,live,close,onQueued,onNumbersChange,initialConta
   const [error,setError]=useState("");
   const recipientInput=useRef<HTMLInputElement>(null);
   const phoneSelect=useRef<HTMLSelectElement>(null);
+  const contactNameInput=useRef<HTMLInputElement>(null);
   const submitting=useRef(false);
   const request=useRef({fingerprint:"",id:""});
   const callerRequired=!!callers.data && !callers.data.defaultCallerId;
+  const callerReady=!callers.loading && !callers.error && (callerId ? callers.data?.callerIds.includes(callerId) : !!callers.data?.defaultCallerId);
   useEffect(()=>{
     if (adding) recipientInput.current?.focus();
     else phoneSelect.current?.focus();
   },[adding]);
   async function dial(e:FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (submitting.current || !confirmed || !phone || !name.trim() || callers.loading || (callerRequired && !callerId)) return;
+    if (submitting.current || !confirmed || !phone || !name.trim() || !callerReady) return;
     const contactName=name.trim();
     const fingerprint=JSON.stringify([agent.id,phone,contactName,callerId]);
     if (request.current.fingerprint!==fingerprint) request.current={fingerprint,id:crypto.randomUUID()};
@@ -76,7 +78,7 @@ export function LiveDial({agent,live,close,onQueued,onNumbersChange,initialConta
     </> : <>
       <p className="bd-form-note">{agent.name} will place a real outbound call through your connected carrier. Carrier and AI usage charges may apply.</p>
       <form onSubmit={dial} className="bd-form">
-        <label>Contact name<input name="name" maxLength={100} required autoComplete="off" value={name} disabled={busy} onChange={event=>setName(event.target.value)}/></label>
+        <label>Contact name<input ref={contactNameInput} name="name" maxLength={100} required autoComplete="off" value={name} disabled={busy} onChange={event=>setName(event.target.value)}/></label>
         <label>Approved test number<select ref={phoneSelect} required value={phone} disabled={busy || !!initialContact} onChange={event=>{setPhone(event.target.value);setConfirmed(false);}}>
           <option value="">Choose a number</option>
           {numbers.map(number=><option key={number}>{number}</option>)}
@@ -90,12 +92,12 @@ export function LiveDial({agent,live,close,onQueued,onNumbersChange,initialConta
         {!otherCallers.length && callers.data?.defaultCallerId && <p className="bd-form-note">Calling from {callers.data.defaultCallerId}.</p>}
         {callers.loading && <p className="bd-form-note" role="status">Checking available caller IDs…</p>}
         {callerRequired && !otherCallers.length && <p className="bd-form-note" role="status">No active Vobiz caller ID is available. Check your numbers in Integrations.</p>}
-        {callers.error && <p className="bd-form-note" role="status">Caller ID options could not load. The call will use your default caller ID.</p>}
+        {callers.error && <div className="bd-alert" role="status">Couldn’t check your caller ID. Try again before placing a call. <button className="bd-textlink" type="button" onClick={()=>{setCallerId("");setConfirmed(false);callers.refresh();contactNameInput.current?.focus();}}>Retry caller ID check</button></div>}
         <label className="bd-live-confirm"><input type="checkbox" required checked={confirmed} disabled={busy || !phone} onChange={event=>setConfirmed(event.target.checked)}/><span>I have permission to place this real call to {phone || "the selected number"} now.</span></label>
         {error && <p className="bd-alert" role="alert">{error}</p>}
         <div className="bd-actions">
           <Button secondary disabled={busy} onClick={close}>Cancel</Button>
-          <Button type="submit" busy={busy} disabled={!phone || !confirmed || !name.trim() || callers.loading || (callerRequired && !callerId)}><PhoneCall size={15} aria-hidden="true"/>Place real call</Button>
+          <Button type="submit" busy={busy} disabled={!phone || !confirmed || !name.trim() || !callerReady}><PhoneCall size={15} aria-hidden="true"/>Place real call</Button>
         </div>
       </form>
     </>}
