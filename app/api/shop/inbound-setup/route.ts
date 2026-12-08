@@ -20,7 +20,8 @@ async function setup(ownerId: string, email: string, workspace: Workspace) {
   const destination = inboundDestinationFor(ownerId);
   const configured = !!destination && !!workspace.shop && inboundVoiceConfigured() && await inboundStorageReady();
   const mail = emailPreference(ownerId, email, workspace);
-  return {destination, configured, emailAvailable: !!destination && !!workspace.shop && mail.emailAvailable, emailAlerts: mail.emailAlerts};
+  return {destination, configured, hindiAvailable: process.env.CALLSWINS_INBOUND_HINDI === "true",
+    emailAvailable: !!destination && !!workspace.shop && mail.emailAvailable, emailAlerts: mail.emailAlerts};
 }
 
 export function GET(req: NextRequest) {

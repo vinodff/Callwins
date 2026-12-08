@@ -20,7 +20,7 @@ export function VoiceGallery({ full = false }: { full?: boolean }) {
   const { playing, loading, stop, error } = preview;
   const locale = languages.find(([name]) => name === language)![1];
   return <section className="tp-gallery tp-section bd-container" id="voices">
-    <div className="tp-section-heading"><div className="tp-heading-copy"><p className="tp-kicker"><AudioLines size={16}/> Voice library</p><h2>Hear the <em>conversation.</em></h2><p>Listen to sample openings for everyday business calls.</p></div>
+    <div className="tp-section-heading"><div className="tp-heading-copy"><p className="tp-kicker"><AudioLines size={16}/> Voice library</p><h2>Hear the <em>conversation.</em></h2><p>Listen to sample lines for everyday business calls. Your live agent uses the voice set for its language.</p></div>
       <label className="tp-picker"><Globe2 size={16}/><select aria-label="Voice sample language" value={language} onChange={e => {stop(); setLanguage(e.target.value as Language);}}>{languages.map(([label]) => <option key={label}>{label}</option>)}</select><ChevronDown size={13}/></label></div>
     <div className="tp-voice-grid">{(full ? samples : samples.slice(0,3)).map((sample, i) =>
       <article className={'tp-voice-card tp-tone-' + i % 3} key={sample.id}><div className="tp-voice-body"><span className="tp-voice-type">{sample.industry}</span><h3>{sample.title}</h3><p>{sample.detail}</p>

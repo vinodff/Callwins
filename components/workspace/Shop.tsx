@@ -22,11 +22,12 @@ type PreparedContact={phone:string;shopName:string};
 const english = {
   title:"My shop", detail:"Set up your shop, try a sample call and see which customers need a reply.", pageLanguage:"Shop page language",
   details:"Shop details", setupHelp:"Start with your shop name and the details customers often ask about.", name:"Shop name", kind:"Business type",
-  retail:"Retail shop", salon:"Salon", repair:"Repair shop", other:"Other business", callLanguage:"Practice call language", hours:"Opening hours",
+  retail:"Retail shop", salon:"Salon", repair:"Repair shop", other:"Other business", callLanguage:"Shop call language", hours:"Opening hours",
+  callLanguageHelp:"Use this language for practice. Forwarded calls use English until Hindi is verified for your line.",
   address:"Shop address", services:"Services", prices:"Price information", optional:"Optional", edit:"Edit shop details", save:"Save shop details",
   detailsSaved:"Shop details saved.", cancel:"Cancel", practiceTitle:"Practice a call", scenario:"Practice scenario", showPractice:"Show practice call",
   savePractice:"Save practice request", practiceSaved:"Sample request added under Practice.", practiceHelp:"Use a fictional caller to see what your receptionist would say.",
-  hoursCase:"Ask about opening hours", servicesCase:"Ask what the shop offers", unknownCase:"Ask for an unlisted price", bookingCase:"Request an appointment", humanCase:"Ask to speak to a person",
+  hoursCase:"Ask about opening hours", servicesCase:"Ask what the shop offers", unknownCase:"Ask for an unlisted price", priceCase:"Say the price is too high", bookingCase:"Request an appointment", humanCase:"Ask to speak to a person",
   receptionist:"Receptionist", customer:"Customer", transcript:"Sample conversation", nextStep:"What happens next",
   queue:"Customer requests", requestModes:"Customer request views", add:"Add request", open:"Needs a reply", done:"Completed", practice:"Practice",
   queueHelp:"Review messages left with your agent or add a request from a customer yourself.",
@@ -51,11 +52,12 @@ const copy:Record<ShopLanguage,typeof english> = {
   Hindi:{
     title:"मेरी दुकान", detail:"दुकान की जानकारी जोड़ें, एक नमूना कॉल आज़माएँ और देखें कि किन ग्राहकों को जवाब चाहिए।", pageLanguage:"इस पेज की भाषा",
     details:"दुकान की जानकारी", setupHelp:"दुकान का नाम और वे बातें लिखें जो ग्राहक अक्सर पूछते हैं।", name:"दुकान का नाम", kind:"कारोबार का प्रकार",
-    retail:"खुदरा दुकान", salon:"सैलून", repair:"मरम्मत की दुकान", other:"अन्य कारोबार", callLanguage:"अभ्यास कॉल की भाषा", hours:"खुलने का समय",
+    retail:"खुदरा दुकान", salon:"सैलून", repair:"मरम्मत की दुकान", other:"अन्य कारोबार", callLanguage:"दुकान की कॉल की भाषा", hours:"खुलने का समय",
+    callLanguageHelp:"इस भाषा में प्रैक्टिस करें। फ़ॉरवर्ड की गई कॉल अभी अंग्रेज़ी में आएँगी। लाइन पर हिंदी की जाँच के बाद उसे चालू किया जा सकता है।",
     address:"दुकान का पता", services:"सेवाएँ", prices:"कीमत की जानकारी", optional:"वैकल्पिक", edit:"जानकारी बदलें", save:"जानकारी सहेजें",
     detailsSaved:"दुकान की जानकारी सहेजी गई।", cancel:"रद्द करें", practiceTitle:"कॉल का अभ्यास", scenario:"अभ्यास के लिए सवाल", showPractice:"नमूना कॉल देखें",
     savePractice:"नमूना अनुरोध सहेजें", practiceSaved:"नमूना अनुरोध अभ्यास सूची में जुड़ गया।", practiceHelp:"एक काल्पनिक ग्राहक की कॉल में देखें कि रिसेप्शनिस्ट क्या कहेगा।",
-    hoursCase:"दुकान कब खुलती है?", servicesCase:"दुकान में क्या मिलता है?", unknownCase:"ऐसी कीमत पूछें जो दर्ज नहीं है", bookingCase:"मिलने का समय माँगें", humanCase:"किसी व्यक्ति से बात करने को कहें",
+    hoursCase:"दुकान कब खुलती है?", servicesCase:"दुकान में क्या मिलता है?", unknownCase:"ऐसी कीमत पूछें जो दर्ज नहीं है", priceCase:"कहें कि रेट ज़्यादा है", bookingCase:"मिलने का समय माँगें", humanCase:"किसी व्यक्ति से बात करने को कहें",
     receptionist:"रिसेप्शनिस्ट", customer:"ग्राहक", transcript:"नमूना बातचीत", nextStep:"आगे क्या होगा",
     queue:"ग्राहकों के अनुरोध", requestModes:"अनुरोध की सूची चुनें", add:"अनुरोध जोड़ें", open:"जवाब देना है", done:"पूरे हुए", practice:"अभ्यास",
     queueHelp:"एजेंट के लिए छोड़े गए संदेश देखें या ग्राहक का अनुरोध ख़ुद जोड़ें।",
@@ -77,11 +79,12 @@ const copy:Record<ShopLanguage,typeof english> = {
   Telugu:{
     title:"నా దుకాణం", detail:"దుకాణం వివరాలు నమోదు చేసి, నమూనా కాల్ ప్రయత్నించి, ఎవరికి తిరిగి సమాధానం ఇవ్వాలో చూడండి.", pageLanguage:"ఈ పేజీ భాష",
     details:"దుకాణం వివరాలు", setupHelp:"దుకాణం పేరు, వినియోగదారులు తరచుగా అడిగే వివరాలు రాయండి.", name:"దుకాణం పేరు", kind:"వ్యాపారం రకం",
-    retail:"చిల్లర దుకాణం", salon:"సెలూన్", repair:"మరమ్మతు దుకాణం", other:"ఇతర వ్యాపారం", callLanguage:"అభ్యాస కాల్ భాష", hours:"తెరిచే సమయం",
+    retail:"చిల్లర దుకాణం", salon:"సెలూన్", repair:"మరమ్మతు దుకాణం", other:"ఇతర వ్యాపారం", callLanguage:"షాప్ కాల్ భాష", hours:"తెరిచే సమయం",
+    callLanguageHelp:"ఈ భాషలో ప్రాక్టీస్ చేయొచ్చు. మీ లైన్‌లో హిందీని టెస్ట్ చేసి ఆన్ చేసే వరకు ఫార్వర్డ్ అయిన కాల్స్ ఇంగ్లీష్‌లో ఉంటాయి.",
     address:"దుకాణం చిరునామా", services:"సేవలు", prices:"ధరల వివరాలు", optional:"ఐచ్ఛికం", edit:"వివరాలు మార్చండి", save:"వివరాలు సేవ్ చేయండి",
     detailsSaved:"దుకాణం వివరాలు సేవ్ అయ్యాయి.", cancel:"రద్దు", practiceTitle:"కాల్ అభ్యాసం", scenario:"అభ్యాస ప్రశ్న", showPractice:"నమూనా కాల్ చూడండి",
     savePractice:"నమూనా అభ్యర్థనను సేవ్ చేయండి", practiceSaved:"నమూనా అభ్యర్థన అభ్యాస జాబితాలో చేరింది.", practiceHelp:"ఊహాత్మక వినియోగదారుడి కాల్‌కు రిసెప్షనిస్ట్ ఏం చెబుతారో చూడండి.",
-    hoursCase:"దుకాణం ఎప్పుడు తెరుస్తారు?", servicesCase:"దుకాణంలో ఏమేమి అందుబాటులో ఉన్నాయి?", unknownCase:"నమోదు చేయని ధర అడగండి", bookingCase:"అపాయింట్‌మెంట్ అడగండి", humanCase:"ఒక వ్యక్తితో మాట్లాడాలని అడగండి",
+    hoursCase:"దుకాణం ఎప్పుడు తెరుస్తారు?", servicesCase:"దుకాణంలో ఏమేమి అందుబాటులో ఉన్నాయి?", unknownCase:"నమోదు చేయని ధర అడగండి", priceCase:"రేటు ఎక్కువగా ఉందని చెప్పండి", bookingCase:"అపాయింట్‌మెంట్ అడగండి", humanCase:"ఒక వ్యక్తితో మాట్లాడాలని అడగండి",
     receptionist:"రిసెప్షనిస్ట్", customer:"వినియోగదారు", transcript:"నమూనా సంభాషణ", nextStep:"తదుపరి చర్య",
     queue:"వినియోగదారుల అభ్యర్థనలు", requestModes:"అభ్యర్థనల జాబితాను ఎంచుకోండి", add:"అభ్యర్థన జోడించండి", open:"సమాధానం ఇవ్వాలి", done:"పూర్తయినవి", practice:"అభ్యాసం",
     queueHelp:"ఏజెంట్‌కు ఇచ్చిన సందేశాలను చూడండి లేదా కస్టమర్ అభ్యర్థనను మీరే జోడించండి.",
@@ -228,7 +231,7 @@ export function Shop({ data, mutate, busy, canManageRecipients }: PanelProps & {
     view==="practice" ? item.source==="practice" : item.source!=="practice" && item.status!=="open").sort((a,b)=>
     (b.completedAt ?? b.createdAt).localeCompare(a.completedAt ?? a.createdAt)));
   const practice=shop && preview ? buildShopPractice(shop,preview) : undefined;
-  const scenarioLabels={hours:t.hoursCase,services:t.servicesCase,unknown:t.unknownCase,booking:t.bookingCase,human:t.humanCase};
+  const scenarioLabels={hours:t.hoursCase,services:t.servicesCase,unknown:t.unknownCase,price:t.priceCase,booking:t.bookingCase,human:t.humanCase};
 
   function selectLanguage(next:ShopLanguage) {
     setLanguage(next);
@@ -328,9 +331,9 @@ export function Shop({ data, mutate, busy, canManageRecipients }: PanelProps & {
         <div className={styles.fields}>
           <label>{t.name}<input name="name" required maxLength={100} defaultValue={shop?.name} autoComplete="organization" /></label>
           <label>{t.kind}<select name="kind" defaultValue={shop?.kind ?? "retail"}>{kinds.map(kind=><option key={kind} value={kind}>{t[kind]}</option>)}</select></label>
-          <label>{t.callLanguage}<select name="language" defaultValue={shop?.language ?? language}>
+          <label>{t.callLanguage}<select name="language" aria-describedby="shop-call-language-help" defaultValue={shop?.language ?? language}>
             {displayLanguages.map(item=><option key={item} value={item} lang={locales[item].split("-")[0]}>{names[item]}</option>)}
-          </select></label>
+          </select><span id="shop-call-language-help" className="bd-form-note">{t.callLanguageHelp}</span></label>
           <label>{t.hours}<input name="hours" maxLength={250} defaultValue={shop?.hours} placeholder="Mon–Sat, 10 am–7 pm" /></label>
         </div>
         <details className={styles.extraFacts} open={!!shop && editing}>
@@ -353,7 +356,7 @@ export function Shop({ data, mutate, busy, canManageRecipients }: PanelProps & {
     </section>
 
     {shop && <>
-      <ShopCallSetup key={data.profile.id} canManageRecipients={canManageRecipients} language={language} requests={requests} />
+      <ShopCallSetup key={data.profile.id} canManageRecipients={canManageRecipients} language={language} callLanguage={shop.language} requests={requests} />
       <section className={`bd-box ${styles.panel}`} aria-labelledby="shop-practice-title">
         <div><h2 id="shop-practice-title" ref={practiceTitle} tabIndex={-1}>{t.practiceTitle}</h2><p className="bd-form-note">{t.practiceHelp}</p></div>
         <form className={`bd-form ${styles.practiceForm}`} onSubmit={event=>{event.preventDefault();setPreview(scenario);setSavedPractice(false);}}>
@@ -362,7 +365,7 @@ export function Shop({ data, mutate, busy, canManageRecipients }: PanelProps & {
           </select></label>
           <Button type="submit" secondary disabled={busy}>{t.showPractice}</Button>
         </form>
-        <p className="bd-sr" role="status">{practice ? t.transcript : ""}</p>
+        <p className="bd-sr" role="status">{practice && preview ? `${t.transcript}. ${scenarioLabels[preview]}` : ""}</p>
         {practice && preview && <article className={styles.sample} aria-label={t.transcript}>
           <h3>{scenarioLabels[preview]}</h3>
           <ol className={styles.transcript} role="list">

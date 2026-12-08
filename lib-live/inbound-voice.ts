@@ -1,9 +1,9 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { ApiError } from "../lib/domain";
 import { canonicalPhone } from "../lib/phone";
-import type { ShopRequest } from "../lib/types";
+import type { ShopProfile, ShopRequest } from "../lib/types";
 
-type Shop = { ownerId: string; name: string; destination: string; shopNumber?: string };
+type Shop = { ownerId: string; name: string; destination: string; shopNumber?: string; language?: ShopProfile["language"] };
 type Store = {
   getInboundShop(destination: string, callId: string): Promise<Shop | null>;
   findBoundInboundShop(callId: string): Promise<Shop | null>;
@@ -11,7 +11,7 @@ type Store = {
     ownerId: string; destination: string; callId: string; caller?: string; need?: string; callbackRequested?: boolean;
   }): Promise<Pick<ShopRequest, "permissionToCall">>;
 };
-type Config = { origin: string; token: string; path?: string };
+type Config = { origin: string; token: string; path?: string; hindiEnabled?: boolean };
 type GatherStep = "need" | "callback";
 const prefix = "/api/inbound/";
 const maxFormBytes = 32_768;
@@ -24,7 +24,7 @@ export function inboundVoiceConfig(callbackBase = process.env.CALLSWINS_INBOUND_
       || origin.search || origin.hash) return null;
     if (!callbackBase && origin.pathname !== "/") return null;
     if (callbackBase && !/^\/(?:[\w.-]+\/)*[\w.-]+\/?$/.test(origin.pathname)) return null;
-    return { origin: origin.origin, token, path: callbackBase ? origin.pathname.replace(/\/?$/, "/") : prefix };
+    return { origin: origin.origin, token, path: callbackBase ? origin.pathname.replace(/\/?$/, "/") : prefix, hindiEnabled: process.env.CALLSWINS_INBOUND_HINDI === "true" };
   } catch { return null; }
 }
 
@@ -47,12 +47,41 @@ function escapeXml(text: string) {
     .replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&apos;");
 }
 
-function speak(text: string) {
-  return `<Speak language="en-IN">${escapeXml(text)}</Speak>`;
+const dialogue = {
+  "en-IN": {
+    greeting: (name: string) => `Hi, you've reached ${name}. I'm the shop's AI assistant. The team's busy. What would you like me to pass on?`,
+    shortcut: "Or press one if you'd like a call back.",
+    privateNumber: "Your number isn't showing, but you can still leave a message.",
+    englishMessage: "Please leave your message in English.",
+    missed: "I didn't catch that.",
+    saved: "Got it. Your message is saved for the team.",
+    confirm: (digits: string) => `Should the team call you back on the number ending in ${digits}? Press one for yes. Otherwise, you can hang up.`,
+    requested: "I've asked the shop to call you back. Thanks for calling.",
+    unavailable: "A callback to this number is unavailable. Thanks for calling.",
+    goodbye: "Thanks for calling. Bye.",
+  },
+  "hi-IN": {
+    greeting: (name: string) => `नमस्ते, आपने ${name} पर फ़ोन किया है। मैं यहाँ की एआई असिस्टेंट हूँ। अभी टीम फ़ोन नहीं उठा पा रही है। बताइए, उनके लिए क्या मैसेज है?`,
+    shortcut: "बस कॉल बैक चाहिए तो एक दबाएँ।",
+    privateNumber: "आपका नंबर दिख नहीं रहा है, पर आप मैसेज छोड़ सकते हैं।",
+    englishMessage: "",
+    missed: "ठीक से सुनाई नहीं दिया।",
+    saved: "जी, आपका मैसेज नोट कर लिया है।",
+    confirm: (digits: string) => `आपके नंबर के आख़िरी चार अंक हैं ${digits}। इसी नंबर पर कॉल बैक चाहिए तो एक दबाएँ। वरना फ़ोन रख सकते हैं।`,
+    requested: "ठीक है, टीम को बता दिया है कि आपको वापस फ़ोन करना है। धन्यवाद।",
+    unavailable: "इस नंबर पर वापस फ़ोन नहीं हो पाएगा। धन्यवाद।",
+    goodbye: "फ़ोन करने के लिए शुक्रिया।",
+  },
+};
+type Locale = keyof typeof dialogue;
+const hindiDigits = ["शून्य","एक","दो","तीन","चार","पाँच","छह","सात","आठ","नौ"];
+
+function speak(text: string, locale: Locale) {
+  return `<Speak language="${locale}">${escapeXml(text)}</Speak>`;
 }
 
-function end(text: string) {
-  return speak(text) + "<Hangup/>";
+function end(text: string, locale: Locale) {
+  return speak(text, locale) + "<Hangup/>";
 }
 
 async function readFields(req: Request) {
@@ -112,17 +141,19 @@ function returnNumber(fields: URLSearchParams, shop: Shop) {
   return caller;
 }
 
-function flowTag(config: Config, step: GatherStep, shop: Shop, callId: string, caller: string | null) {
-  const scope = JSON.stringify(["inbound-v1", step, shop.ownerId, shop.destination, callId]);
+function flowTag(config: Config, step: GatherStep, shop: Shop, callId: string, caller: string | null, locale: Locale) {
+  // Existing English calls can finish after an upgrade. New Hindi calls bind their language to the same signed action.
+  const version = locale === "en-IN" ? "inbound-v1" : "inbound-v1-hi";
+  const scope = JSON.stringify([version, step, shop.ownerId, shop.destination, callId]);
   const sign = (value: string) => createHmac("sha256", config.token).update(value).digest("base64url");
   return sign(scope) + "." + sign(JSON.stringify([scope, caller]));
 }
 
-function consentPrompt(url: string, caller: string) {
-  const lastFour = caller.slice(-4).split("").join(", ");
-  const question = `For a call back from the shop at the number ending in ${lastFour}, press 1. Otherwise, hang up.`;
-  return `<Gather inputType="dtmf" log="false" numDigits="1" executionTimeout="10" action="${escapeXml(url)}" method="POST">${speak(question)}</Gather>`
-    + end("Thank you for calling. Goodbye.");
+function consentPrompt(url: string, caller: string, locale: Locale) {
+  const lastFour = Array.from(caller.slice(-4), digit => locale === "hi-IN" ? hindiDigits[Number(digit)] : digit).join(", ");
+  const copy = dialogue[locale];
+  return `<Gather inputType="dtmf" log="false" numDigits="1" executionTimeout="10" action="${escapeXml(url)}" method="POST">${speak(copy.confirm(lastFour), locale)}</Gather>`
+    + end(copy.goodbye, locale);
 }
 
 function isStep(parts: string[]) {
@@ -149,7 +180,7 @@ export async function handleInboundVoice(req: Request, parts: string[], store: S
     const shop = step === "answer" && destination
       ? await store.getInboundShop(destination, callId)
       : await store.findBoundInboundShop(callId);
-    if (!shop) return step === "hangup" ? xml("", 503) : xml(end("This shop is unavailable. Please try again later."));
+    if (!shop) return step === "hangup" ? xml("", 503) : xml(end("This shop is unavailable. Please try again later.", "en-IN"));
     if (fields.has("To") && destination !== shop.destination) return xml("", 403);
     const identity = { ownerId: shop.ownerId, destination: shop.destination, callId };
     if (step === "hangup") {
@@ -157,24 +188,30 @@ export async function handleInboundVoice(req: Request, parts: string[], store: S
       return xml("");
     }
     let caller = returnNumber(fields, shop);
+    let locale: Locale = shop.language === "Hindi" && config.hindiEnabled ? "hi-IN" : "en-IN";
     if (step === "need" || step === "callback") {
       const [scopeTag, phoneTag] = parts[1].split(".");
-      const [expectedScope, expectedPhone] = flowTag(config, step, shop, callId, caller).split(".");
-      if (!equalSignature(scopeTag, expectedScope)) return xml("", 403);
+      // A shop may edit its language while its caller is still speaking.
+      const original = (["en-IN", "hi-IN"] as const).find(lang => equalSignature(scopeTag, flowTag(config, step, shop, callId, caller, lang).split(".")[0]));
+      if (!original) return xml("", 403);
+      locale = original;
+      const expectedPhone = flowTag(config, step, shop, callId, caller, locale).split(".")[1];
       if (caller && !equalSignature(phoneTag, expectedPhone)) {
         // A later Gather may omit the diversion field. Keep the original suppression.
-        if (!equalSignature(phoneTag, flowTag(config, step, shop, callId, null).split(".")[1])) return xml("", 403);
+        if (!equalSignature(phoneTag, flowTag(config, step, shop, callId, null, locale).split(".")[1])) return xml("", 403);
         caller = null;
       }
     }
-    const urlFor = (next: GatherStep) => callbackBase + next + "/" + flowTag(config, next, shop, callId, caller);
-    const goodbye = end("Thank you for calling. Goodbye.");
-    const afterMessage = caller ? consentPrompt(urlFor("callback"), caller) : goodbye;
+    const urlFor = (next: GatherStep) => callbackBase + next + "/" + flowTag(config, next, shop, callId, caller, locale);
+    const copy = dialogue[locale];
+    const goodbye = end(copy.goodbye, locale);
+    const afterMessage = caller ? consentPrompt(urlFor("callback"), caller, locale) : goodbye;
     if (step === "answer") {
-      const greeting = `You've reached ${shop.name}. I'm the automated assistant. The shop can't pick up. Tell me what you need and I'll save your message for the owner.`;
-      const shortcut = caller ? " Or press 1 for a call back." : " Your caller number is unavailable for a call back.";
-      const capture = `<Gather inputType="dtmf speech" log="false" language="en-IN" numDigits="1" speechEndTimeout="3" executionTimeout="20" method="POST" action="${escapeXml(urlFor("need"))}">${speak(greeting + shortcut)}</Gather>`;
-      return xml(capture + speak("I didn't catch a message.") + afterMessage);
+      const lines = [copy.greeting(shop.name)];
+      if (locale === "en-IN" && shop.language && shop.language !== "English") lines.push(copy.englishMessage);
+      lines.push(caller ? copy.shortcut : copy.privateNumber);
+      const capture = `<Gather inputType="dtmf speech" log="false" language="${locale}" numDigits="1" speechEndTimeout="3" executionTimeout="20" method="POST" action="${escapeXml(urlFor("need"))}">${speak(lines.join(" "), locale)}</Gather>`;
+      return xml(capture + speak(copy.missed, locale) + afterMessage);
     }
     if (step === "need") {
       const inputType = fields.get("InputType")?.toLowerCase();
@@ -182,14 +219,14 @@ export async function handleInboundVoice(req: Request, parts: string[], store: S
       const message = (!inputType || inputType === "speech") && spoken?.toUpperCase() !== "NOINPUT" ? spoken : "";
       if (message) {
         await store.saveInboundRequest({ ...identity, need: message });
-        return xml(speak("Your message has been saved for the shop.") + afterMessage);
+        return xml(speak(copy.saved, locale) + afterMessage);
       }
-      return xml((fields.get("Digits") === "1" ? "" : speak("I didn't catch a message.")) + afterMessage);
+      return xml((fields.get("Digits") === "1" ? "" : speak(copy.missed, locale)) + afterMessage);
     }
     const inputType = fields.get("InputType")?.toLowerCase();
     if (caller && (!inputType || inputType === "dtmf") && fields.get("Digits") === "1") {
       const row = await store.saveInboundRequest({ ...identity, caller, callbackRequested: true });
-      return xml(end(row.permissionToCall ? "I've asked the shop to call you back. Goodbye." : "A call back to this number is unavailable. Goodbye."));
+      return xml(end(row.permissionToCall ? copy.requested : copy.unavailable, locale));
     }
     return xml(goodbye);
   } catch (error) {

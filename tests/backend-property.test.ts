@@ -34,7 +34,7 @@ test("property practice and real visits reserve independently and cannot double-
   const simulate={type:"call.test",agentId:agent.id,name:"Sample buyer",phone:"+12025550101",direction:"outbound",scenario:"interested"};
   mutate(state,simulate);
   assert.equal(state.calls[0].propertyDetails?.budget,"₹80 lakh");
-  assert.match(state.calls[0].transcript[1].text,/80 లక్షలు/);
+  assert.match(state.calls[0].transcript[1].text,/ఎనభై లక్షల లోపు/);
   const practice=state.propertyFollowUps![0];
   const propertyLead={name:"Real buyer",phone:"9876543210",permissionToCall:true};
   const actual=intakePropertyEnquiry(state,agent.id,propertyLead,"real-1");

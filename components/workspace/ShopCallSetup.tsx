@@ -2,17 +2,17 @@
 
 import { useEffect, useState } from "react";
 import { PhoneForwarded } from "lucide-react";
-import type { ShopRequest } from "../../lib/types";
+import type { ShopProfile, ShopRequest } from "../../lib/types";
 import type { LiveReadiness } from "../../lib-live/readiness";
 import { api } from "./http";
 import { Button, InlineLink } from "./ui";
 import styles from "./Shop.module.css";
 
-type InboundSetup={destination:string|null;configured:boolean;emailAvailable:boolean;emailAlerts:boolean};
+type InboundSetup={destination:string|null;configured:boolean;hindiAvailable?:boolean;emailAvailable:boolean;emailAlerts:boolean};
 const setupUrl="/api/shop/inbound-setup";
 
 const copy={
-  English:{heading:"Missed-call answering",intro:"Customers still dial your usual shop number. When you’re busy or miss a call, the agent takes their message in English.",
+  English:{heading:"Missed-call answering",intro:{English:"When you miss a call, the assistant takes a message in English.",Hindi:"When you miss a call, the assistant takes a message in Hindi.",Telugu:"You can practise in Telugu. On a forwarded call, the assistant currently asks the caller to leave their message in English."},
     loading:"Checking your incoming line…",waiting:"Ask your CallsWins administrator to assign an incoming number to this shop. Leave your phone settings as they are until the number appears here.",
     destination:"Your forwarding number",pending:"Your incoming line is assigned. Wait for your CallsWins administrator to finish connecting it before you change your phone settings.",
     forwarding:"On your shop phone, ask your carrier to forward calls to this number when busy or unanswered. Keep “always forward” switched off.",
@@ -24,7 +24,7 @@ const copy={
     learn:"See Jio’s forwarding example", test:"Check test call connection",again:"Check again",unknown:"The check could not finish. Try again.",
     off:"Live tests need an approved account and calling setup.",unreachable:"The calling connection is unavailable right now. Practice and customer requests still work.",
     reachable:"The test calling connection is reachable.",number:"Add an approved test number before placing a live test call.",settings:"Open phone settings"},
-  Hindi:{heading:"छूटी कॉल का जवाब",intro:"ग्राहक आपकी दुकान का मौजूदा नंबर ही मिलाएँगे। व्यस्त होने या कॉल छूटने पर एजेंट अंग्रेज़ी में उनका संदेश लेता है।",
+  Hindi:{heading:"छूटी कॉल का जवाब",intro:{English:"आप फ़ोन न उठा पाएँ तो असिस्टेंट अंग्रेज़ी में ग्राहक की बात सुनकर आपको बता देता है।",Hindi:"आप फ़ोन न उठा पाएँ तो असिस्टेंट हिंदी में ग्राहक की बात सुनकर आपको बता देता है।",Telugu:"प्रैक्टिस तेलुगु में कर सकते हैं। फ़ॉरवर्ड की हुई कॉल पर असिस्टेंट अभी ग्राहक से अंग्रेज़ी में मैसेज छोड़ने को कहता है।"},
     loading:"आने वाली कॉल की लाइन जाँची जा रही है…",waiting:"अपने CallsWins व्यवस्थापक से दुकान के लिए एक इनकमिंग नंबर देने को कहें। नंबर यहाँ दिखने तक फ़ोन की सेटिंग वैसी ही रखें।",
     destination:"आपका फ़ॉरवर्डिंग नंबर",pending:"नंबर मिल गया है। फ़ोन की सेटिंग बदलने से पहले अपने CallsWins व्यवस्थापक को कनेक्शन पूरा करने दें।",
     forwarding:"अपने फ़ोन सेवा प्रदाता से कहें कि लाइन व्यस्त होने या जवाब न मिलने पर कॉल इस नंबर पर भेजें। “सभी कॉल फ़ॉरवर्ड करें” बंद रखें।",
@@ -36,7 +36,7 @@ const copy={
     learn:"Jio का कॉल फ़ॉरवर्डिंग उदाहरण देखें", test:"टेस्ट कॉल का कनेक्शन जाँचें",again:"फिर जाँचें",unknown:"जाँच पूरी नहीं हुई। फिर कोशिश करें।",
     off:"लाइव टेस्ट के लिए स्वीकृत खाता और कॉल सेटअप चाहिए।",unreachable:"अभी कॉल कनेक्शन उपलब्ध नहीं है। अभ्यास और ग्राहकों के अनुरोध काम करते हैं।",
     reachable:"टेस्ट कॉल का कनेक्शन उपलब्ध है।",number:"लाइव टेस्ट कॉल से पहले स्वीकृत टेस्ट नंबर जोड़ें।",settings:"फ़ोन सेटिंग खोलें"},
-  Telugu:{heading:"మిస్సయిన కాల్స్‌కు సమాధానం",intro:"కస్టమర్లు మీ దుకాణం పాత నంబర్‌కే కాల్ చేస్తారు. మీరు బిజీగా ఉన్నా, ఫోన్ ఎత్తకపోయినా ఏజెంట్ ఇంగ్లీష్‌లో వారి సందేశం తీసుకుంటుంది.",
+  Telugu:{heading:"మిస్సయిన కాల్స్‌కు సమాధానం",intro:{English:"మీరు ఫోన్ ఎత్తలేకపోతే అసిస్టెంట్ ఇంగ్లీష్‌లో మాట్లాడి, కస్టమర్‌కి ఏం కావాలో నోట్ చేస్తుంది.",Hindi:"మీరు ఫోన్ ఎత్తలేకపోతే అసిస్టెంట్ హిందీలో మాట్లాడి, కస్టమర్‌కి ఏం కావాలో నోట్ చేస్తుంది.",Telugu:"ప్రాక్టీస్ కాల్ తెలుగులో చేయొచ్చు. ఫార్వర్డ్ చేసిన కాల్‌లో మాత్రం ప్రస్తుతానికి ఇంగ్లీష్‌లో మెసేజ్ చెప్పమని అసిస్టెంట్ అడుగుతుంది."},
     loading:"ఇన్‌కమింగ్ లైన్‌ను తనిఖీ చేస్తున్నాం…",waiting:"మీ దుకాణానికి ఇన్‌కమింగ్ నంబర్‌ను కేటాయించమని CallsWins నిర్వాహకుడిని అడగండి. ఆ నంబర్ ఇక్కడ కనిపించే వరకు మీ ఫోన్ సెట్టింగ్‌లను అలాగే ఉంచండి.",
     destination:"మీ ఫార్వర్డింగ్ నంబర్",pending:"మీకు నంబర్ కేటాయించారు. ఫోన్ సెట్టింగ్‌లను మార్చే ముందు CallsWins నిర్వాహకుడు కనెక్షన్ పూర్తి చేసే వరకు వేచి ఉండండి.",
     forwarding:"మీ లైన్ బిజీగా ఉన్నప్పుడు లేదా మీరు ఫోన్ ఎత్తనప్పుడు మాత్రమే కాల్స్‌ను ఈ నంబర్‌కు పంపమని మీ ఫోన్ సేవా సంస్థను అడగండి. అన్ని కాల్స్‌ను ఫార్వర్డ్ చేసే సెట్టింగ్ ఆఫ్‌లో ఉంచండి.",
@@ -50,7 +50,7 @@ const copy={
     reachable:"టెస్ట్ కాల్ కనెక్షన్ అందుబాటులో ఉంది.",number:"లైవ్ టెస్ట్ కాల్ చేయడానికి ముందు ఆమోదించిన టెస్ట్ నంబర్‌ను జోడించండి.",settings:"ఫోన్ సెట్టింగ్‌లు తెరవండి"},
 } as const;
 
-export function ShopCallSetup({canManageRecipients,language,requests}:{canManageRecipients:boolean;language:keyof typeof copy;requests:ShopRequest[]}) {
+export function ShopCallSetup({canManageRecipients,language,callLanguage,requests}:{canManageRecipients:boolean;language:keyof typeof copy;callLanguage:ShopProfile["language"];requests:ShopRequest[]}) {
   const [setup,setSetup]=useState<InboundSetup|null>(null);
   const [refresh,setRefresh]=useState(0);
   const [setupFailed,setSetupFailed]=useState(false);
@@ -84,8 +84,9 @@ export function ShopCallSetup({canManageRecipients,language,requests}:{canManage
     finally {setBusy(false);}
   }
   const received=!!setup?.destination && requests.some(row=>row.source==="missed-call" && row.incomingDestination===setup.destination);
+  const incomingLanguage=callLanguage==="Hindi" && !setup?.hindiAvailable ? "English" : callLanguage;
   return <section className={`bd-box ${styles.panel}`} aria-labelledby="shop-phone-title">
-    <div><h2 id="shop-phone-title">{text.heading}</h2><p className="bd-form-note">{text.intro}</p></div>
+    <div><h2 id="shop-phone-title">{text.heading}</h2>{(setup || callLanguage!=="Hindi") && <p className="bd-form-note">{text.intro[incomingLanguage]}</p>}</div>
     {!setup && <p role="status">{setupFailed ? text.unknown : text.loading}</p>}
     {setup && <>
       {setup.destination ? <>

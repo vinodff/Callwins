@@ -12,7 +12,7 @@ test("a mobile shop owner sets up a practice call and follows up only on the per
 
   await page.getByLabel("Shop name",{exact:true}).fill("Market Road Repairs");
   await page.getByLabel("Business type").selectOption("repair");
-  await page.getByLabel("Practice call language").selectOption("English");
+  await page.getByLabel("Shop call language").selectOption("English");
   await page.getByLabel("Opening hours",{exact:true}).fill("10 am to 6 pm");
   await page.locator("summary").filter({hasText:"Shop address"}).click();
   await page.getByLabel("Shop address",{exact:true}).fill("Market Road, Hyderabad");
@@ -25,6 +25,10 @@ test("a mobile shop owner sets up a practice call and follows up only on the per
   await expect(transcript).toContainText("10 am to 6 pm");
   await expect(transcript).toContainText("Market Road, Hyderabad");
   await expect(transcript.getByRole("button",{name:"Save practice request"})).toHaveCount(0);
+  await scenario.selectOption("price");
+  await page.getByRole("button",{name:"Show practice call"}).click();
+  await expect(transcript).toContainText("What do you need it to cover?");
+  await expect(transcript).toContainText("Yes, please call me after five.");
   await scenario.selectOption("unknown");
   await page.getByRole("button",{name:"Show practice call"}).click();
   await expect(transcript).toContainText("someone can confirm");

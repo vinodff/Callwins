@@ -10,6 +10,7 @@ import { readPropertyProject } from "../lib/property-data";
 import { languages, type Language, type LiveCallReview, type LiveCarrierCharge, type PropertyProject } from "../lib/types";
 import { fetchVobizCharge, readCarrierCharge } from "./carrier-charge";
 import { listVobizCallerIds } from "./carrier-numbers";
+import { openingLine, refusalGoodbye } from "./conversation-style";
 import { readCallReview } from "./review";
 import { createSpeechProvider, type SpeechProvider } from "./speech";
 
@@ -23,24 +24,13 @@ const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const phone = /^\+[1-9]\d{6,14}$/;
 const callLimit = 600;
 const openStatuses: Status[] = ["queued", "ringing", "connected"];
-const greetings: Record<Language, string> = {
-  English: "Hello. I’m an AI calling assistant. Is this a good time for a quick conversation?",
-  Hindi: "नमस्ते। मैं एक एआई कॉल सहायक हूँ। क्या अभी बात करने का सही समय है?",
-  Tamil: "வணக்கம். நான் ஒரு செயற்கை நுண்ணறிவு அழைப்பு உதவியாளர். இப்போது பேசலாமா?",
-  Telugu: "నమస్కారం. నేను ఒక ఏఐ కాల్ సహాయకుడిని. ఇప్పుడు మాట్లాడటానికి వీలవుతుందా?",
-  Kannada: "ನಮಸ್ಕಾರ. ನಾನು ಎಐ ಕರೆ ಸಹಾಯಕ. ಈಗ ಮಾತನಾಡಲು ಅನುಕೂಲವೇ?",
-  Malayalam: "നമസ്കാരം. ഞാൻ ഒരു എ ഐ കോൾ സഹായിയാണ്. ഇപ്പോൾ സംസാരിക്കാൻ സൗകര്യമാണോ?",
-  Marathi: "नमस्कार. मी एआय कॉल सहाय्यक आहे. आत्ता बोलायला वेळ आहे का?",
-};
-const propertyGreetings:Record<Language,(name:string)=>string> = {
-  English:name=>`Hello. I’m an AI calling assistant following up about ${name}. Is now a good time?`,
-  Hindi:name=>`नमस्ते। मैं एक एआई कॉल सहायक हूँ। ${name} के बारे में बात करने के लिए क्या अभी सही समय है?`,
-  Telugu:name=>`నమస్కారం. నేను ఒక ఏఐ కాల్ సహాయకుడిని. ${name} గురించి ఇప్పుడు మాట్లాడటానికి వీలవుతుందా?`,
-  Tamil:name=>`வணக்கம். நான் ஒரு செயற்கை நுண்ணறிவு அழைப்பு உதவியாளர். ${name} பற்றி இப்போது பேசலாமா?`,
-  Kannada:name=>`ನಮಸ್ಕಾರ. ನಾನು ಎಐ ಕರೆ ಸಹಾಯಕ. ${name} ಬಗ್ಗೆ ಈಗ ಮಾತನಾಡಲು ಅನುಕೂಲವೇ?`,
-  Malayalam:name=>`നമസ്കാരം. ഞാൻ ഒരു എ ഐ കോൾ സഹായിയാണ്. ${name} കുറിച്ച് ഇപ്പോൾ സംസാരിക്കാൻ സൗകര്യമാണോ?`,
-  Marathi:name=>`नमस्कार. मी एआय कॉल सहाय्यक आहे. ${name} बद्दल आत्ता बोलायला वेळ आहे का?`,
-};
+
+function callWasRefused(job:Row) {
+  const {language}=JSON.parse(job.input) as JobInput;
+  const turns=JSON.parse(job.transcript) as Turn[];
+  const lastCaller=turns.findLast(turn=>turn.speaker==="Contact");
+  return !!lastCaller && !!refusalGoodbye(language,lastCaller.text);
+}
 
 function record(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string,unknown> : {};
@@ -291,7 +281,7 @@ export function createGateway(config: Config, speech: SpeechProvider, carrierFet
     if (purpose === "ring") {
       db.prepare("UPDATE jobs SET status='ringing',summary='' WHERE id=? AND status='queued'").run(job.id);
     } else if (purpose === "answer") {
-      if (!active(latest)) return respond(res,200,"<Response><Hangup/></Response>",true);
+      if (!active(latest) || callWasRefused(latest)) return respond(res,200,"<Response><Hangup/></Response>",true);
       db.prepare("UPDATE jobs SET status='connected',connected=COALESCE(connected,?),summary='' WHERE id=?").run(Date.now(),job.id);
       const media = callback(job.id,"media").replace(/^https:/,"wss:");
       return respond(res,200,'<Response><Stream bidirectional="true" keepCallAlive="true" audioTrack="inbound" contentType="audio/x-mulaw;rate=8000" streamTimeout="'+callLimit+'">'+escapeXml(media)+'</Stream><Hangup/></Response>',true);
@@ -323,7 +313,7 @@ export function createGateway(config: Config, speech: SpeechProvider, carrierFet
   server.on("upgrade",(req,socket,head) => {
     let route: ReturnType<typeof authorizedCallback> = null;
     try {route=authorizedCallback(new URL(req.url || "/","http://localhost"));} catch {/* Invalid URL. */}
-    if (!route || route.purpose!=="media" || route.job.status!=="connected" || sockets.has(route.job.id)) {socket.destroy(); return;}
+    if (!route || route.purpose!=="media" || route.job.status!=="connected" || sockets.has(route.job.id) || callWasRefused(route.job)) {socket.destroy(); return;}
     const job = route.job;
     websocket.handleUpgrade(req,socket,head,ws => {
       sockets.set(job.id,ws);
@@ -356,6 +346,7 @@ function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, append: (t
   let generation: AbortController | undefined;
   let waiting: {id:string; text:string} | undefined;
   let closed = false;
+  let goodbyeTimer: ReturnType<typeof setTimeout> | undefined;
   let turns = JSON.parse(job.transcript) as Turn[];
   const startTimer = setTimeout(() => end(true),8_000);
   const lifetime = setTimeout(() => end(false),callLimit*1000);
@@ -365,6 +356,7 @@ function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, append: (t
   function end(failed: boolean) {
     if (closed) return;
     closed = true; clearTimeout(startTimer); clearTimeout(lifetime);
+    clearTimeout(goodbyeTimer);
     generation?.abort();
     try {recognizer?.close();} catch {failed=true;}
     if (failed) {
@@ -377,9 +369,14 @@ function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, append: (t
     turns=[...turns.slice(-19),turn];
   }
   function interrupt() {
-    if (closed || (!generation && !waiting)) return;
+    if (closed || goodbyeTimer || (!generation && !waiting)) return;
     generation?.abort(); generation=undefined; waiting=undefined;
     command({event:"clearAudio"});
+  }
+  function finishGoodbye() {
+    // The answer XML hangs up when Vobiz leaves the keepCallAlive stream.
+    command({event:"stop"});
+    end(false);
   }
   async function speak(initial?: string) {
     if (closed) return;
@@ -389,6 +386,7 @@ function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, append: (t
     const timeout=setTimeout(() => {if (generation===controller) end(true);},150_000);
     try {
       const text=initial || await speech.reply({language:input.language,brief:input.brief,history:turns.map(t=>({role:t.speaker==="Agent" ? "assistant" : "user",content:t.text})),context},signal);
+      if (closed || signal.aborted) return;
       if (!text.trim() || text.length>8000) throw Error("Invalid speech response");
       let sent=0;
       let audioStart=0;
@@ -428,21 +426,29 @@ function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, append: (t
           onSpeechStart:interrupt,
           onTranscript:(value:string) => {
             const text=value.trim().slice(0,4000);
-            if (closed || !text) return;
-            try {interrupt(); add({speaker:"Contact",text}); void speak();}
+            if (closed || goodbyeTimer || !text) return;
+            try {
+              interrupt();
+              add({speaker:"Contact",text});
+              const goodbye=refusalGoodbye(input.language,text);
+              // Bound the wait even if synthesis or the carrier's playback acknowledgement stalls.
+              if (goodbye) goodbyeTimer=setTimeout(finishGoodbye,8_000);
+              void speak(goodbye);
+            }
             catch {end(true);}
           },
-          onError:() => end(true),
+          onError:() => {if (!goodbyeTimer) end(true);},
         });
-        void speak(context ? propertyGreetings[input.language](context.property.name.replace(/\s+/g," ")) : greetings[input.language]);
+        void speak(openingLine(input.language,context?.property.name));
       } else if (event.event==="media") {
         if (!recognizer || (event.streamId && event.streamId!==streamId)) throw Error("Unexpected media");
         const media=record(event.media);
         if (media.track && media.track!=="inbound") return;
         if (typeof media.payload!=="string" || media.payload.length>22_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(media.payload)) throw Error("Invalid frame");
-        recognizer.write(Buffer.from(media.payload,"base64"));
+        if (!goodbyeTimer) recognizer.write(Buffer.from(media.payload,"base64"));
       } else if (event.event==="playedStream" && waiting && event.name===waiting.id) {
         add({speaker:"Agent",text:waiting.text}); waiting=undefined;
+        if (goodbyeTimer) finishGoodbye();
       } else if (event.event==="stop") {end(false);}
     } catch {end(true);}
   });

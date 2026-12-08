@@ -6,7 +6,7 @@ export type Direction = "inbound" | "outbound";
 export interface Profile { id: string; email: string; name: string }
 export const shopKinds=["retail","salon","repair","other"] as const;
 export const shopLanguages=["English","Hindi","Telugu"] as const;
-export const shopScenarios=["hours","services","unknown","booking","human"] as const;
+export const shopScenarios=["hours","services","unknown","price","booking","human"] as const;
 export type ShopScenario=typeof shopScenarios[number];
 export interface ShopProfile {
   name:string; kind:typeof shopKinds[number]; language:typeof shopLanguages[number];

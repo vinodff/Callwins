@@ -2,7 +2,7 @@
 
 ## Missed calls on a shop’s existing number
 
-Customers call the shop’s usual number. The phone carrier forwards busy and unanswered calls to a dedicated incoming Vobiz number. CallsWins answers in English, asks what the caller needs, and saves the recognized words in **My shop → Missed calls**. A caller can request a callback with the keypad after hearing the last four digits of their number. A caller with a withheld number can still leave a message. A silent hangup produces a missed-call entry when the carrier sends its hangup event. A spoken request or confirmed callback creates an owner alert. The incoming conversation uses Vobiz speech recognition and voice prompts. [Vobiz Gather](https://www.vobiz.ai/docs/xml/gather) · [Vobiz Speak](https://www.vobiz.ai/docs/xml/speak)
+Customers call the shop’s usual number. The phone carrier forwards busy and unanswered calls to a dedicated incoming Vobiz number. CallsWins asks what the caller needs and saves the recognized words in **My shop → Missed calls**. A caller can request a callback with the keypad after hearing the last four digits of their number. A caller with a withheld number can still leave a message. A silent hangup produces a missed-call entry when the carrier sends its hangup event. A spoken request or confirmed callback creates an owner alert. The incoming conversation uses Vobiz speech recognition and voice prompts. Incoming message capture uses English by default. Test Hindi recognition on every affected carrier line before enabling `CALLSWINS_INBOUND_HINDI=true` in both the hosted function and the app. Telugu and Hindi are available in the outbound agent and shop practice. [Vobiz Gather languages](https://www.vobiz.ai/docs/xml/gather/supported-languages) · [Vobiz Speak](https://www.vobiz.ai/docs/xml/speak)
 
 ### Connect one shop
 
@@ -28,6 +28,8 @@ The inbox saves requests even when the owner is signed out. For email, verify a 
 The email links to the signed-in missed-call list. Customer numbers and messages stay out of the email. The worker retries temporary delivery failures within 23 hours of the alert and uses the same delivery key on retry. An accepted email can still be delayed or filtered by the destination mailbox. An owner can acknowledge a message, mark it done, or switch off email in **My shop**. The request stays available in the workspace. [Resend delivery keys](https://resend.com/docs/dashboard/emails/idempotency-keys)
 
 ## Outbound test calls
+
+The voice library’s Telugu and Hindi **Table reservations** clips are synthesized from original CallsWins scripts. The clips use Sulabh Katiyar’s Indic Tiny TTS models, trained on AI4Bharat’s Rasa dataset (CC BY 4.0), with the MIT-licensed Vocos vocoder. CallsWins normalized the clips’ output level. Your live agent uses the configured Cartesia voice. [Telugu model](https://huggingface.co/sulabhkatiyar/indic-tiny-tts-telugu) · [Hindi model](https://huggingface.co/sulabhkatiyar/indic-tiny-tts-hindi) · [Rasa dataset](https://huggingface.co/datasets/ai4bharat/Rasa) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 
 CallsWins sends an outbound call through Vobiz Programmable Voice. Sarvam Saaras v4 transcribes the caller, Sarvam 105B Conversations generates replies from the agent brief, and Cartesia Sonic 3.6 speaks the replies. The gateway exchanges 8 kHz G.711 μ-law audio with Vobiz over a secure WebSocket. The workspace shows the call status and the transcript after sync. The pilot supports one active call on a single gateway when configured as shown below.
 

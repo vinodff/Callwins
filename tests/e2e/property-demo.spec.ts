@@ -23,7 +23,7 @@ test("the property demo shows example outcomes and leads to the agent template",
   const telugu=page.getByRole("button",{name:/Telugu script/});
   await telugu.press("Enter");
   await expect(telugu).toHaveAttribute("aria-pressed","true");
-  await expect(page.getByText(/దయచేసి ఈ నంబర్‌కు మళ్లీ కాల్ చేయకండి/)).toHaveAttribute("lang","te");
+  await expect(page.getByText(/మళ్లీ కాల్ చేయకండి/)).toHaveAttribute("lang","te");
 
   await page.setViewportSize({ width:320,height:800 });
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(320);

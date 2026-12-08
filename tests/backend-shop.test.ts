@@ -69,6 +69,30 @@ test("shop setup, callback time, channel permissions and opt-outs stay with the 
   assert.equal(other.shopRequests,undefined);
 });
 
+test("the price practice listens before offering a callback and never creates a live contact",()=>{
+  const consent={English:/Yes, please call me after five/,Hindi:/हाँ, पाँच बजे के बाद/,Telugu:/అవునండి, సాయంత్రం ఐదు దాటాక/};
+  for (const language of shopLanguages) {
+    const localized={...shop,language};
+    const preview=buildShopPractice(localized,"price");
+    assert.deepEqual(preview.transcript.map(line=>line.speaker),[
+      "Receptionist","Customer","Receptionist","Customer","Receptionist","Customer","Receptionist",
+    ]);
+    assert.match(preview.transcript[2].text,/\?$/);
+    assert.match(preview.transcript[4].text,/\?$/);
+    assert.match(preview.transcript[5].text,consent[language]);
+    assert.doesNotMatch(preview.transcript.map(line=>line.text).join(" "),/₹|discount|छूट|డిస్కౌంట్/i);
+    const state=emptyWorkspace(profile);
+    mutate(state,{type:"shop.save",shop:localized});
+    mutate(state,{type:"shop.practice",scenario:"price"});
+    const [request]=state.shopRequests!;
+    assert.equal(request.request,preview.request);
+    assert.equal(request.source,"practice");
+    assert.equal(request.phone,undefined);
+    assert.equal(request.permissionToCall,false);
+    assert.equal(request.permissionToMessage,false);
+  }
+});
+
 test("the readiness check makes one unauthenticated health request to the configured gateway for approved accounts",async context=>{
   const config={TAALPOST_ENABLE_LIVE_CALLS:"true",TAALPOST_LIVE_OPERATOR_EMAILS:profile.email,TAALPOST_TELEPHONY_URL:"https://pilot.example.test/pilot/jobs/",TAALPOST_TELEPHONY_TOKEN:"fixture-token-long-enough-for-the-gateway",TAALPOST_LIVE_TEST_NUMBERS:"+919876543210"};
   for (const [key,value] of Object.entries(config)) {

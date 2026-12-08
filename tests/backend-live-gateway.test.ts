@@ -250,6 +250,43 @@ test("carrier callbacks and bidirectional 8 kHz audio preserve the confirmed tra
     ws.terminate();
   } finally {await g.gateway.close();}
 });
+test("a clear refusal plays one goodbye, saves the caller's request and ends the carrier stream", {timeout:10000},async () => {
+  const g=await start();
+  try {
+    const {id}=await (await g.submit(randomUUID())).json();
+    const call=g.carrier[0];
+    const xml=await (await g.webhook(call.answer_url)).text();
+    assert.match(xml,/<\/Stream><Hangup\/><\/Response>/);
+    const target=xml.match(/<Stream[^>]*>([^<]+)<\/Stream>/)?.[1];
+    assert.ok(target);
+    const ws=new WebSocket(g.localUrl(target,true));
+    await once(ws,"open");
+    const closed=once(ws,"close");
+    const refusal="मुझे दोबारा फ़ोन मत करना।";
+    let checkpoints=0, stops=0;
+    ws.on("message",raw=>{
+      const event=JSON.parse(raw.toString());
+      if (event.event==="stop") stops++;
+      if (event.event!=="checkpoint") return;
+      ws.send(JSON.stringify({event:"playedStream",name:event.name}));
+      if (++checkpoints===1) {
+        g.fixture.callbacks!.onTranscript(refusal);
+        // A buffered recognition result after the refusal cannot start a new pitch.
+        g.fixture.callbacks!.onSpeechStart();
+        g.fixture.callbacks!.onTranscript("Can you tell me more?");
+      }
+    });
+    ws.send(JSON.stringify({event:"start",start:{streamId:randomUUID(),callId:carrierId,mediaFormat:{encoding:"audio/x-mulaw",sampleRate:8000}}}));
+    await closed;
+    assert.equal(checkpoints,2);
+    assert.equal(stops,1);
+    assert.deepEqual(g.fixture.prompts,[]);
+    assert.equal(g.fixture.closed,true);
+    assert.match(await (await g.webhook(call.answer_url)).text(),/^<Response><Hangup\/><\/Response>$/);
+    const result=await g.get(id);
+    assert.deepEqual(result.transcript.slice(-2),[{speaker:"Contact",text:refusal},{speaker:"Agent",text:"ठीक है, शुक्रिया।"}]);
+  } finally {await g.gateway.close();}
+});
 test("ringing calls report busy and unanswered carrier outcomes",async () => {
   const g=await start();
   try {

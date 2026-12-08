@@ -111,10 +111,10 @@ test("only the assigned shop owner can see their destination and enable email al
   const get = (access:string) => GET(new NextRequest(endpoint,{headers:{Cookie:"taalpost_access="+access}}));
   const post = (access:string,emailAlerts:boolean) => POST(new NextRequest(endpoint,{method:"POST",headers:{Cookie:"taalpost_access="+access,"Content-Type":"application/json"},body:JSON.stringify({emailAlerts})}));
   assert.equal((await get("invalid")).status,401);
-  assert.deepEqual(await (await get(other.access)).json(),{destination:null,configured:false,emailAvailable:false,emailAlerts:false});
+  assert.deepEqual(await (await get(other.access)).json(),{destination:null,configured:false,hindiAvailable:false,emailAvailable:false,emailAlerts:false});
   assert.equal((await post(other.access,true)).status,409);
   assert.equal(localOwnerEmail(assigned.user.id),email);
-  assert.deepEqual(await (await get(assigned.access)).json(),{destination,configured:true,emailAvailable:true,emailAlerts:false});
+  assert.deepEqual(await (await get(assigned.access)).json(),{destination,configured:true,hindiAvailable:false,emailAvailable:true,emailAlerts:false});
   assert.equal((await (await post(assigned.access,true)).json()).emailAlerts,true);
   assert.equal((await (await post(assigned.access,false)).json()).emailAlerts,false);
 });

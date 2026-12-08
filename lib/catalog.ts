@@ -2,7 +2,7 @@ export const flows = {
   "instant-leads": {
     title: "Instant leads", headline: "Turn a new enquiry into a conversation.",
     description: "Give your agent a new lead, run a test call and see the next step alongside the original enquiry.",
-    brief: "Follow up with new website enquiries, ask what they need and record a suitable time to call back.",
+    brief: "Introduce yourself as the team’s AI assistant and mention the website enquiry. Ask what the customer is looking for. If they’d like a callback, ask what time works.",
     steps: [
       ["Capture the enquiry", "Add a contact or submit their name and number through your workspace’s lead intake endpoint."],
       ["Start the conversation", "Choose an agent and run an outbound simulation using the contact’s details."],
@@ -12,7 +12,7 @@ export const flows = {
   campaigns: {
     title: "Bulk campaigns", headline: "Give every name on your list a next step.",
     description: "Bring your contacts together in one campaign. Work through a test batch, pause between runs and see each result in context.",
-    brief: "Call past enquiries, ask whether they are still interested and record a callback request when appropriate.",
+    brief: "Briefly identify yourself as the team’s AI assistant and mention the original enquiry. Ask if the customer still needs help. Follow their lead and thank them if they decline.",
     steps: [
       ["Bring your list", "Upload a CSV containing a name and phone column. Review the import before running your campaign."],
       ["Work through a batch", "Assign a voice agent and start a simulation. Pause and resume the campaign as you review progress."],
@@ -22,7 +22,7 @@ export const flows = {
   inbound: {
     title: "Inbound reception", headline: "Make the first hello count.",
     description: "Give callers a clear greeting and a helpful next step. Rehearse reception calls in your workspace before connecting a carrier.",
-    brief: "Answer incoming enquiries, ask how we can help, collect the caller’s preferred time and summarise their request.",
+    brief: "Welcome the caller as the business’s AI assistant. Answer their question in everyday language. If a teammate needs to check something, ask whether they’d like a callback.",
     steps: [
       ["Set the greeting", "Write a short brief with your business name, opening hours and the questions your receptionist should ask."],
       ["Rehearse an inbound call", "Choose an agent and select an incoming test call in the workspace."],
@@ -32,9 +32,9 @@ export const flows = {
 } as const;
 
 export const languages = [
-  ["Hindi", "हिन्दी", "नमस्ते! आपने हमारी सेवा के बारे में जानकारी माँगी थी। क्या अभी बात कर सकते हैं?"],
+  ["Hindi", "हिन्दी", "नमस्ते! मैं एआई असिस्टेंट हूँ। आपने जो पूछा था, उसी बारे में फ़ोन है। एक मिनट बात हो सकती है?"],
   ["English", "English", "Hello! You asked about our services. Is this a good time for a quick call?"],
-  ["Telugu", "తెలుగు", "నమస్కారం! మా సేవల గురించి మీరు అడిగారు. ఇప్పుడు మాట్లాడవచ్చా?"],
+  ["Telugu", "తెలుగు", "హలో అండి! నేను ఏఐ అసిస్టెంట్‌ని. మీరు అడిగిన విషయం గురించి కాల్ చేశాను. ఒక్క నిమిషం మాట్లాడొచ్చా?"],
   ["Tamil", "தமிழ்", "வணக்கம்! எங்கள் சேவை பற்றி கேட்டிருந்தீர்கள். இப்போது பேசலாமா?"],
   ["Kannada", "ಕನ್ನಡ", "ನಮಸ್ಕಾರ! ನಮ್ಮ ಸೇವೆಯ ಬಗ್ಗೆ ನೀವು ವಿಚಾರಿಸಿದ್ದೀರಿ. ಈಗ ಮಾತನಾಡಬಹುದೇ?"],
   ["Malayalam", "മലയാളം", "നമസ്കാരം! ഞങ്ങളുടെ സേവനത്തെക്കുറിച്ച് നിങ്ങൾ ചോദിച്ചിരുന്നു. ഇപ്പോൾ സംസാരിക്കാമോ?"],

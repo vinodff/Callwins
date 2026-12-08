@@ -9,7 +9,7 @@ import { POST as inbound } from "../app/api/inbound/[...step]/route";
 import { GET as workspace } from "../app/api/workspace/route";
 import { ApiError, mutate } from "../lib/domain";
 import { localRegister, localUpdate } from "../lib/local";
-import type { Workspace } from "../lib/types";
+import type { ShopProfile, Workspace } from "../lib/types";
 import { handleInboundVoice } from "../lib-live/inbound-voice";
 
 const config = { origin: "https://shop.example.test", token: "fixture-token" };
@@ -33,8 +33,8 @@ function delivery(path: string, values: Fields) {
   });
 }
 
-function fixture() {
-  const shop = { ownerId: "owner", name: "Sam & Ravi", destination, shopNumber: "+911100000102" };
+function fixture(language: ShopProfile["language"] = "English", hindiEnabled = false) {
+  const shop = { ownerId: "owner", name: "Sam & Ravi", destination, shopNumber: "+911100000102", language };
   const saved: Parameters<Store["saveInboundRequest"]>[0][] = [];
   const bound = new Set<string>();
   const store: Store = {
@@ -49,7 +49,7 @@ function fixture() {
   async function post(path: string, values: Fields, change?: (req: Request) => void) {
     const request = delivery(path, values);
     change?.(request);
-    const response = await handleInboundVoice(request, path.split("/"), store, config);
+    const response = await handleInboundVoice(request, path.split("/"), store, {...config,hindiEnabled});
     return { status: response.status, xml: await response.text() };
   }
   return { shop, post, saved, store };
@@ -94,6 +94,41 @@ test("callback-only callers can skip speech, and silence and a declined prompt n
   assert.match(optedOut.xml, /unavailable/);
 });
 
+test("a Hindi call keeps its greeting, recognition, consent and goodbye in Hindi even if the shop edits its language", async () => {
+  const { shop, post, saved } = fixture("Hindi", true);
+  const answer = await post("answer", example);
+  assert.match(answer.xml, /<Speak language="hi-IN">नमस्ते, आपने Sam &amp; Ravi/);
+  assert.match(answer.xml, /<Gather inputType="dtmf speech" log="false" language="hi-IN"/);
+  assert.match(answer.xml, /एआई असिस्टेंट/);
+  shop.language = "English";
+  const message = "कल शाम तक मिक्सर ठीक हो जाएगा क्या?";
+  const need = await post(action(answer.xml, "need"), { ...example, InputType:"speech", Speech:message });
+  assert.equal(saved[0].need,message);
+  assert.match(need.xml,/मैसेज नोट कर लिया/);
+  assert.match(need.xml,/सात, छह, पाँच, एक/);
+  assert.doesNotMatch(need.xml,/en-IN/);
+  assert.equal(saved[0].callbackRequested,undefined);
+  const callback = action(need.xml, "callback");
+  const decline = await post(callback,{...example,Digits:"2",InputType:"dtmf"});
+  assert.match(decline.xml,/शुक्रिया/);
+  assert.equal(saved.length,1);
+  const confirm = await post(callback,{...example,Digits:"1",InputType:"dtmf"});
+  assert.match(confirm.xml,/टीम को बता दिया/);
+  assert.equal(saved[1].callbackRequested,true);
+});
+
+test("Telugu and shops without verified Hindi recognition get clear English message instructions", async () => {
+  for (const {language,hindiEnabled} of [{language:"Telugu",hindiEnabled:true},{language:"Hindi",hindiEnabled:false}] as const) {
+    const {post,saved} = fixture(language,hindiEnabled);
+    const answer = await post("answer",example);
+    assert.match(answer.xml,/language="en-IN"/);
+    assert.match(answer.xml,/message in English/);
+    assert.doesNotMatch(answer.xml,/te-IN|hi-IN/);
+    await post(action(answer.xml,"need"),{...example,InputType:"speech",Speech:"I'd like to ask about delivery today."});
+    assert.equal(saved[0].need,"I'd like to ask about delivery today.");
+  }
+});
+
 test("a Gather callback missing the caller number can save speech but never grants a callback", async () => {
   const { post, saved } = fixture();
   const answer = await post("answer", example);
@@ -113,7 +148,7 @@ test("a private, shop or forwarding number is never offered as a return number, 
     const leg = { ...example, From: from === "diverted" ? caller : from };
     const fields: Fields = from === "diverted" ? { ...leg, Diversion: "<sip:" + caller + "@carrier.test>" } : leg;
     const answer = await post("answer", fields);
-    assert.match(answer.xml, /number is unavailable/);
+    assert.match(answer.xml, /number isn&apos;t showing/);
     const note = await post(action(answer.xml, "need"), { ...leg, Speech: "Please keep a green bag aside.", InputType: "speech" });
     assert.equal(note.status, 200);
     assert.doesNotMatch(note.xml, /inputType="dtmf"/);

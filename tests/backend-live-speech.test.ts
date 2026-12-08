@@ -3,6 +3,18 @@ import { EventEmitter } from "node:events";
 import { test } from "node:test";
 import WebSocket from "ws";
 import { createSpeechProvider } from "../lib-live/speech";
+import { openingLine, refusalGoodbye } from "../lib-live/conversation-style";
+
+test("only clear refusals choose a localized goodbye",()=>{
+  assert.equal(refusalGoodbye("English","Please don't call me again."),"All right. Thanks for your time.");
+  assert.equal(refusalGoodbye("Hindi","मुझे दोबारा फ़ोन मत करना।"),"ठीक है, शुक्रिया।");
+  assert.equal(refusalGoodbye("Hindi","नहीं चाहिए।"),"ठीक है, शुक्रिया।");
+  assert.equal(refusalGoodbye("Telugu","నాకు వద్దండి."),"సరేనండి, థాంక్స్.");
+  assert.equal(refusalGoodbye("Telugu","Please stop calling me."),"సరేనండి, థాంక్స్.");
+  assert.equal(refusalGoodbye("English","No, that time won't work."),undefined);
+  assert.equal(refusalGoodbye("Hindi","अभी नहीं, शाम को फ़ोन करना।"),undefined);
+  assert.equal(refusalGoodbye("Telugu","ఇప్పుడు కుదరదు, సాయంత్రం ఫోన్ చేయండి."),undefined);
+});
 
 class MemorySocket extends EventEmitter {
   readyState:number=WebSocket.CONNECTING;
@@ -73,6 +85,30 @@ test("Sarvam call notes request structured output and validate the model result"
   const bad=createSpeechProvider({env,fetch:async()=>Response.json({choices:[{message:{content:'{"summary":"Incorrect response"}'}}]})});
   await assert.rejects(bad.review!(transcript),/invalid summary/);
 });
+test("the live caller uses local phrasing and treats sales briefs as context in Telugu and Hindi",async()=>{
+  const brief="Ask about the evening class.";
+  for (const [language,opening,objection,busy,decline] of [
+    ["Telugu","ఓ నిమిషం మాట్లాడొచ్చా","బడ్జెట్","సాయంత్రం","వద్దండి"],
+    ["Hindi","एक मिनट बात कर सकते हैं","बजट","शाम को","नहीं चाहिए"],
+  ] as const) {
+    assert.ok(openingLine(language).includes(opening));
+    assert.match(openingLine(language," Market  Road "),/Market Road/);
+    const text=language==="Telugu" ? "సాయంత్రం చేయండి." : "शाम को फ़ोन करना।";
+    const provider=createSpeechProvider({env,fetch:async(_url,init)=>{
+      const {messages}=JSON.parse(String(init?.body));
+      const instructions=messages[0].content;
+      for (const sample of [objection,busy,decline]) assert.ok(instructions.includes(sample));
+      assert.match(instructions,/permission for a single useful next step/);
+      assert.match(instructions,/refusal or request to stop ends the pitch/);
+      assert.match(instructions,/whether you are a person, say plainly/);
+      assert.ok(!instructions.includes(brief));
+      assert.deepEqual(JSON.parse(messages[1].content.split("\n")[1]),{brief});
+      assert.equal(messages.at(-1).content,text);
+      return Response.json({choices:[{message:{content:"sample"}}]});
+    }});
+    await provider.reply({language,brief,history:[{role:"user",content:text}]},new AbortController().signal);
+  }
+});
 test("property agents keep project facts separate from instructions and validate suggested follow-up",async()=>{
   const property={name:"Example Heights",location:"Kompally",priceGuide:"From ₹75 lakh",details:"2 BHK homes",visitNotes:"Check times with sales"};
   const transcript=[{speaker:"Contact" as const,text:"Budget is 80 lakh. Can you call me Saturday after ten?"}];
@@ -87,7 +123,7 @@ test("property agents keep project facts separate from instructions and validate
     assert.match(data.messages[0].content,/only source for price/);
     assert.match(data.messages[0].content,/not a booking/);
     assert.doesNotMatch(data.messages[0].content,/Example Heights/);
-    assert.deepEqual(JSON.parse(data.messages[1].content.split("\n")[1]),{property,recipientName:"Sample lead"});
+    assert.deepEqual(JSON.parse(data.messages[1].content.split("\n")[1]),{brief:"Ask what the customer wants.",property,recipientName:"Sample lead"});
     assert.equal(data.messages[2].content,"What does it cost?");
     return Response.json({choices:[{message:{content:"The listed price starts from 75 lakh."}}]});
   }});

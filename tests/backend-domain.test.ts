@@ -43,7 +43,7 @@ test("all seven languages produce localized simulated dialogue and meaningful no
     mutate(w,{...agent,type:"agent.save",language});
     mutate(w,{type:"call.test",agentId:agent.id,name:"Sam",phone:"9000000001",direction:"inbound",scenario:"interested"});
     const call=w.calls[0]; assert.equal(call.language,language); assert.equal(call.simulated,true);
-    assert.equal(call.transcript.length,2); greetings.add(call.transcript[0].text);
+    assert.deepEqual(call.transcript.map(line=>line.speaker),["Agent","Contact","Agent"]); greetings.add(call.transcript[0].text);
   }
   assert.equal(greetings.size,7);
   mutate(w,{type:"call.test",agentId:agent.id,name:"Sam",phone:"9000000001",direction:"outbound",scenario:"no-answer"});

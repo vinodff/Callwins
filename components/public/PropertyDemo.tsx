@@ -19,17 +19,17 @@ type Scenario = {
 const opening:Line = {
   speaker:"agent",
   en:"Hello, I’m the AI assistant for Cedar Terrace. You asked about a flat in Miyapur. Is now a good time to talk?",
-  te:"నమస్కారం, నేను సీడార్ టెర్రస్ ఏఐ సహాయకురాలిని. మీరు మియాపూర్‌లో ఫ్లాట్ గురించి అడిగారు. ఇప్పుడు మాట్లాడవచ్చా?",
+  te:"హలో అండి! నేను సీడార్ టెర్రస్ ఏఐ అసిస్టెంట్‌ని. మియాపూర్‌లో ఫ్లాట్ గురించి అడిగారు కదా. ఇప్పుడు ఓ నిమిషం మాట్లాడొచ్చా?",
 };
 
 const scenarios:Scenario[] = [
   {
     id:"visit", choice:"Arrange a visit", outcome:"Site visit requested", tone:"success",
     lines:[opening,
-      {speaker:"buyer",en:"Yes. We’re looking for a two-bedroom flat under ₹85 lakh. Can we visit on Sunday?",te:"అవును. ₹85 లక్షల లోపు రెండు బెడ్‌రూమ్‌ల ఫ్లాట్ చూస్తున్నాం. ఆదివారం చూడటానికి రావచ్చా?"},
-      {speaker:"agent",en:"I can pass along a request for Sunday. Would morning or afternoon suit you?",te:"ఆదివారం సైట్ విజిట్ కోసం మీ అభ్యర్థన నమోదు చేస్తాను. ఉదయం అనుకూలమా, మధ్యాహ్నమా?"},
-      {speaker:"buyer",en:"Sunday morning, please.",te:"ఆదివారం ఉదయం బాగుంటుంది."},
-      {speaker:"agent",en:"I’ve noted Sunday morning. The sales team will check availability and confirm the time.",te:"ఆదివారం ఉదయం అని నమోదు చేశాను. సమయం అందుబాటులో ఉందో చూసి మా సేల్స్ టీమ్ మీకు ఖరారు చేస్తుంది."},
+      {speaker:"buyer",en:"Yes. We’re looking for a two-bedroom flat under ₹85 lakh. Can we visit on Sunday?",te:"ఆ, చెప్పండి. ఎనభై ఐదు లక్షల్లో రెండు బెడ్‌రూమ్‌ల ఫ్లాట్ చూస్తున్నాం. ఆదివారం వచ్చి చూడొచ్చా?"},
+      {speaker:"agent",en:"I can pass along a request for Sunday. Would morning or afternoon suit you?",te:"ఆదివారం అన్నారుగా. పొద్దున రావడం వీలవుతుందా, మధ్యాహ్నమా?"},
+      {speaker:"buyer",en:"Sunday morning, please.",te:"పొద్దున అయితే మాకు బాగుంటుంది."},
+      {speaker:"agent",en:"I’ve noted Sunday morning. The sales team will check availability and confirm the time.",te:"సరే అండి, ఆదివారం పొద్దున. ఏ టైమ్ ఖాళీగా ఉందో టీమ్ చూసి చెప్తుంది."},
     ],
     facts:[{label:"Budget",value:"Up to ₹85 lakh"},{label:"Looking for",value:"2 bedrooms"},{label:"Visit preference",value:"Sunday morning"}],
     next:"Check the team’s available slots and confirm a time with the buyer.",
@@ -37,8 +37,8 @@ const scenarios:Scenario[] = [
   {
     id:"callback", choice:"Call back later", outcome:"Callback requested", tone:"attention",
     lines:[opening,
-      {speaker:"buyer",en:"I’m in a meeting. Can you call tomorrow at 6 pm?",te:"నేను మీటింగ్‌లో ఉన్నాను. రేపు సాయంత్రం 6 గంటలకు కాల్ చేస్తారా?"},
-      {speaker:"agent",en:"Of course. I’ll note tomorrow at 6 pm for the sales team.",te:"తప్పకుండా. రేపు సాయంత్రం 6 గంటలకు కాల్ చేయాలని మా సేల్స్ టీమ్‌కు నమోదు చేస్తాను."},
+      {speaker:"buyer",en:"I’m in a meeting. Can you call tomorrow at 6 pm?",te:"ఇప్పుడు మీటింగ్‌లో ఉన్నాను. రేపు సాయంత్రం ఆరింటికి కాల్ చేస్తారా?"},
+      {speaker:"agent",en:"Of course. I’ll note tomorrow at 6 pm for the sales team.",te:"సరే అండి. రేపు సాయంత్రం ఆరింటికి కాల్ చేయమన్నారని టీమ్‌కి చెప్తాను."},
     ],
     facts:[{label:"Requested time",value:"Tomorrow at 6 pm"},{label:"Topic",value:"Miyapur flat enquiry"}],
     next:"Assign the callback with the buyer’s requested time and original enquiry.",
@@ -46,9 +46,9 @@ const scenarios:Scenario[] = [
   {
     id:"price", choice:"Verify a price", outcome:"Price check needed", tone:"attention",
     lines:[opening,
-      {speaker:"buyer",en:"Yes. What’s the exact price for a corner flat on the fifth floor?",te:"అవును. ఐదో అంతస్తులో కార్నర్ ఫ్లాట్ ఖచ్చితమైన ధర ఎంత?"},
-      {speaker:"agent",en:"I don’t have an approved price for that flat yet. May I ask the team to verify it and call you back?",te:"ఆ ఫ్లాట్ ఖచ్చితమైన ధర నాకు ఇంకా అందుబాటులో లేదు. మా టీమ్ ధరను నిర్ధారించి మీకు తిరిగి కాల్ చేయమంటారా?"},
-      {speaker:"buyer",en:"Yes, please check that specific flat.",te:"అవును, ఆ ఫ్లాట్ ధరే చూసి చెప్పండి."},
+      {speaker:"buyer",en:"Yes. What’s the exact price for a corner flat on the fifth floor?",te:"ఆ, ఐదో ఫ్లోర్‌లో కార్నర్ ఫ్లాట్ ఎంత పడుతుంది?"},
+      {speaker:"agent",en:"I don’t have an approved price for that flat yet. May I ask the team to verify it and call you back?",te:"ఆ ఫ్లాట్ రేటు నా దగ్గర లేదండి. టీమ్‌ని అడిగి మీకు కాల్ చేయమంటారా?"},
+      {speaker:"buyer",en:"Yes, please check that specific flat.",te:"ఆ, అదే ఫ్లాట్ రేటు అడిగి చెప్పండి."},
     ],
     facts:[{label:"Unit preference",value:"Fifth-floor corner flat"},{label:"Price status",value:"Needs verification"}],
     next:"Have a salesperson verify the unit and share the current quote.",
@@ -56,8 +56,8 @@ const scenarios:Scenario[] = [
   {
     id:"stop", choice:"Stop calling", outcome:"Opt-out requested", tone:"neutral",
     lines:[opening,
-      {speaker:"buyer",en:"I’m no longer looking. Please stop calling this number.",te:"నేను ఇప్పుడు ఫ్లాట్ కోసం చూడటం లేదు. దయచేసి ఈ నంబర్‌కు మళ్లీ కాల్ చేయకండి."},
-      {speaker:"agent",en:"Understood. I’ll record your request to stop calls. Thank you for letting us know.",te:"సరే. ఇకపై కాల్ చేయవద్దన్న మీ అభ్యర్థనను నమోదు చేస్తాను. తెలియజేసినందుకు ధన్యవాదాలు."},
+      {speaker:"buyer",en:"I’m no longer looking. Please stop calling this number.",te:"మేము ఇప్పుడు ఫ్లాట్ చూడటం లేదు. ఈ నంబర్‌కి మళ్లీ కాల్ చేయకండి."},
+      {speaker:"agent",en:"Understood. I’ll record your request to stop calls. Thank you for letting us know.",te:"అర్థమైందండి. మళ్లీ కాల్ వద్దని నోట్ చేస్తాను. థాంక్స్."},
     ],
     facts:[{label:"Buyer preference",value:"No further calls"},{label:"Follow-up",value:"Blocked"}],
     next:"Record the opt-out and prevent any future follow-up calls to this number.",
