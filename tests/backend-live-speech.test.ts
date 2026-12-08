@@ -73,6 +73,30 @@ test("Sarvam call notes request structured output and validate the model result"
   const bad=createSpeechProvider({env,fetch:async()=>Response.json({choices:[{message:{content:'{"summary":"Incorrect response"}'}}]})});
   await assert.rejects(bad.review!(transcript),/invalid summary/);
 });
+test("property agents keep project facts separate from instructions and validate suggested follow-up",async()=>{
+  const property={name:"Example Heights",location:"Kompally",priceGuide:"From ₹75 lakh",details:"2 BHK homes",visitNotes:"Check times with sales"};
+  const transcript=[{speaker:"Contact" as const,text:"Budget is 80 lakh. Can you call me Saturday after ten?"}];
+  const sample={summary:"The contact asked for a callback.",nextStep:"Confirm a callback time.",outcome:"callback",property:{budget:"80 lakh",callbackTime:"Saturday after ten",preferredVisit:null,needsHuman:true}};
+  const provider=createSpeechProvider({env,fetch:async(_url,init)=>{
+    const data=JSON.parse(String(init?.body));
+    if (data.response_format) {
+      assert.match(data.messages[0].content,/caller.s wording for relative dates/);
+      assert.deepEqual(JSON.parse(data.messages[1].content),transcript[0]);
+      return Response.json({choices:[{message:{content:JSON.stringify(sample)}}]});
+    }
+    assert.match(data.messages[0].content,/only source for price/);
+    assert.match(data.messages[0].content,/not a booking/);
+    assert.doesNotMatch(data.messages[0].content,/Example Heights/);
+    assert.deepEqual(JSON.parse(data.messages[1].content.split("\n")[1]),{property,recipientName:"Sample lead"});
+    assert.equal(data.messages[2].content,"What does it cost?");
+    return Response.json({choices:[{message:{content:"The listed price starts from 75 lakh."}}]});
+  }});
+  const input={brief:"Ask what the customer wants.",language:"Telugu" as const,history:[{role:"user" as const,content:"What does it cost?"}],context:{property,recipientName:"Sample lead"}};
+  assert.equal(await provider.reply(input,new AbortController().signal),"The listed price starts from 75 lakh.");
+  assert.deepEqual(await provider.review!(transcript,{property:true}),{...sample,property:{budget:"80 lakh",callbackTime:"Saturday after ten",needsHuman:true}});
+  const malformed=createSpeechProvider({env,fetch:async()=>Response.json({choices:[{message:{content:JSON.stringify({...sample,property:{optOut:"true"}})}}]})});
+  await assert.rejects(malformed.review!(transcript,{property:true}),/invalid summary/);
+});
 test("Cartesia streams raw 8 kHz mu-law with per-language voice and propagates interruption",async()=>{
   const controller=new AbortController();
   let requestSignal:AbortSignal|undefined,cancelled=false;

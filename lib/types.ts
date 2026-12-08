@@ -4,11 +4,24 @@ export const outcomes = ["interested", "callback", "declined", "no-answer"] as c
 export type Outcome = (typeof outcomes)[number];
 export type Direction = "inbound" | "outbound";
 export interface Profile { id: string; email: string; name: string }
-export interface Agent { id: string; name: string; language: Language; voice: string; brief: string; createdAt: string }
+export interface PropertyProject { name:string; location:string; priceGuide:string; details:string; visitNotes:string }
+export interface PropertyLeadDetails { budget?:string; preferredArea?:string; timeline?:string; preferredVisit?:string; callbackTime?:string; optOut?:boolean; needsHuman?:boolean }
+export const propertyFollowUpStatuses=["open","callback","booked","attended","closed"] as const;
+export type PropertyFollowUpStatus=typeof propertyFollowUpStatuses[number];
+export interface PropertyFollowUp {
+  id:string; agentId:string; projectName:string; projectLocation?:string; contactName:string; phone:string;
+  source:"practice"|"live"|"enquiry"; sourceCallId?:string; createdAt:string; updatedAt:string;
+  latestCallAt?:string; enquiryAt?:string;
+  outcome:LiveCallReview["outcome"]; notes:string; details?:PropertyLeadDetails; status:PropertyFollowUpStatus;
+  visitSlotId?:string; visitAt?:string; callbackAt?:string;
+}
+export interface PropertyVisitSlot {id:string; agentId:string; projectName?:string; projectLocation?:string; startsAt:string}
+export interface PropertyIntakeReceipt {agentId:string; key:string; fingerprint:string; followUpId:string}
+export interface Agent { id: string; name: string; language: Language; voice: string; brief: string; createdAt: string; property?:PropertyProject }
 export interface Contact { id: string; name: string; phone: string; createdAt: string; dnd: boolean; variables?: Record<string,string> }
 export const carrierStatuses = ["queued","ringing","connected","completed","failed","no-answer","busy"] as const;
 export type CarrierStatus = typeof carrierStatuses[number];
-export interface LiveCallReview { summary:string; nextStep:string; outcome:"interested" | "callback" | "declined" | "unclear" }
+export interface LiveCallReview { summary:string; nextStep:string; outcome:"interested" | "callback" | "declined" | "unclear"; property?:PropertyLeadDetails }
 export interface LiveCarrierCharge { amountMinor:number; currency:"INR" | "USD"; billableSeconds:number }
 export interface LiveCall {
   id: string;
@@ -25,6 +38,7 @@ export interface LiveCall {
   transcript: {speaker:"Agent" | "Contact"; text:string}[];
   summary?: string;
   review?: LiveCallReview;
+  property?: PropertyProject;
   carrierCharge?: LiveCarrierCharge;
   carrierChargeProof?: string;
   dispatchAttempt: string;
@@ -48,6 +62,8 @@ export interface Call {
   intakeKey?: string;
   intakeFingerprint?: string;
   leadSource?: string;
+  property?: PropertyProject;
+  propertyDetails?: PropertyLeadDetails;
 }
 export interface Campaign {
   id: string; name: string; agentId: string; agentName: string; status: "draft" | "running" | "paused" | "completed";
@@ -63,15 +79,21 @@ export interface Workspace {
   profile: Profile; agents: Agent[]; contacts: Contact[]; calls: Call[]; campaigns: Campaign[]; leadSecret: string;
   liveCalls?: LiveCall[];
   liveRecipients?: {numbers:string[]; proof:string};
+  propertyFollowUps?: PropertyFollowUp[];
+  propertyVisitSlots?: PropertyVisitSlot[];
+  propertyIntakeReceipts?: PropertyIntakeReceipt[];
 }
 export interface ContactInput { name: string; phone: string; variables?:Record<string,string> }
 export type Command =
-  | { type: "agent.save"; id?: string; name: string; language: Language; voice: string; brief: string }
+  | { type: "agent.save"; id?: string; name: string; language: Language; voice: string; brief: string; property?: PropertyProject|null }
   | { type: "agent.delete" | "campaign.start" | "campaign.step" | "campaign.pause" | "campaign.retry"; id: string }
   | { type: "contact.add"; name: string; phone: string }
   | { type: "contact.dnd"; id: string; dnd: boolean }
   | { type: "campaign.create"; name: string; agentId: string; contacts: ContactInput[]; channels?: number; startHour?: number; endHour?: number; skipRecentDays?: number; days?:number[]; holidays?:string[]; retryDelays?:number[] }
   | { type: "campaign.edit"; id: string; name?: string; channels?: number; startHour?: number; endHour?: number; days?:number[]; holidays?:string[]; retryDelays?:number[] }
   | { type: "call.test"; agentId: string; name: string; phone: string; direction: Direction; scenario?: Outcome }
+  | { type: "visit.slot.add"; agentId:string; startsAt:string }
+  | { type: "visit.slot.remove"; id:string }
+  | { type: "followup.update"; id:string; status:PropertyFollowUpStatus; visitSlotId?:string; callbackAt?:string }
   | { type: "profile.save"; name: string }
   | { type: "integration.rotate" };

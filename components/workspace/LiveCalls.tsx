@@ -4,7 +4,7 @@ import { PhoneCall, Plus, RefreshCw } from "lucide-react";
 import type { Agent, LiveCallView as LiveCall } from "../../lib/types";
 import { api, messageOf } from "./http";
 import { AddRecipient, useCallerIds } from "./Numbers";
-import { Button, duration, Modal, timeStamp } from "./ui";
+import { Button, duration, InlineLink, Modal, timeStamp } from "./ui";
 
 export type LiveAccess = {enabled:boolean; canManageRecipients:boolean; numbers:string[]};
 export const liveStatusLabel:Record<LiveCall["status"],string> = {
@@ -13,21 +13,22 @@ export const liveStatusLabel:Record<LiveCall["status"],string> = {
 };
 const polling = (call:LiveCall) => (call.status==="submitting" && call.retryAt>Date.now()) || (call.hasReceipt && ["queued","ringing","connected"].includes(call.status));
 
-export function LiveDial({agent,live,close,onQueued,onNumbersChange}: {
+export function LiveDial({agent,live,close,onQueued,onNumbersChange,initialContact}: {
   agent:Agent;
   live:LiveAccess;
   close:()=>void;
   onQueued:(id:string)=>void;
   onNumbersChange:(numbers:string[])=>void;
+  initialContact?:{name:string;phone:string};
 }) {
   const {numbers,canManageRecipients} = live;
   const callers = useCallerIds();
-  const [phone,setPhone]=useState(numbers.length===1 ? numbers[0] : "");
-  const [name,setName]=useState("");
+  const [phone,setPhone]=useState(initialContact ? (numbers.includes(initialContact.phone) ? initialContact.phone : "") : numbers.length===1 ? numbers[0] : "");
+  const [name,setName]=useState(initialContact?.name || "");
   const [callerId,setCallerId]=useState("");
   const [confirmed,setConfirmed]=useState(false);
   const [busy,setBusy]=useState(false);
-  const [adding,setAdding]=useState(!numbers.length && canManageRecipients);
+  const [adding,setAdding]=useState(!initialContact && !numbers.length && canManageRecipients);
   const [addingBusy,setAddingBusy]=useState(false);
   const [notice,setNotice]=useState("");
   const [error,setError]=useState("");
@@ -76,11 +77,12 @@ export function LiveDial({agent,live,close,onQueued,onNumbersChange}: {
       <p className="bd-form-note">{agent.name} will place a real outbound call through your connected carrier. Carrier and AI usage charges may apply.</p>
       <form onSubmit={dial} className="bd-form">
         <label>Contact name<input name="name" maxLength={100} required autoComplete="off" value={name} disabled={busy} onChange={event=>setName(event.target.value)}/></label>
-        <label>Approved test number<select ref={phoneSelect} required value={phone} disabled={busy} onChange={event=>{setPhone(event.target.value);setConfirmed(false);}}>
+        <label>Approved test number<select ref={phoneSelect} required value={phone} disabled={busy || !!initialContact} onChange={event=>{setPhone(event.target.value);setConfirmed(false);}}>
           <option value="">Choose a number</option>
           {numbers.map(number=><option key={number}>{number}</option>)}
         </select></label>
-        {canManageRecipients && <div><button className="bd-textlink" type="button" disabled={busy} onClick={()=>{setError("");setNotice("");setAdding(true);}}><Plus size={14} aria-hidden="true"/>Add another test number</button></div>}
+        {initialContact && !numbers.includes(initialContact.phone) && <p className="bd-form-note">Approve this number for testing in <InlineLink href="/workspace/connections#phone-numbers">Integrations</InlineLink> if you have permission.</p>}
+        {canManageRecipients && !initialContact && <div><button className="bd-textlink" type="button" disabled={busy} onClick={()=>{setError("");setNotice("");setAdding(true);}}><Plus size={14} aria-hidden="true"/>Add another test number</button></div>}
         {!!otherCallers.length && <label>Caller ID<select required={callerRequired} value={callerId} disabled={busy} onChange={event=>{setCallerId(event.target.value);setConfirmed(false);}}>
           <option value="">{callers.data?.defaultCallerId ? callers.data.defaultCallerId + " (default)" : "Choose a caller ID"}</option>
           {otherCallers.map(number=><option key={number}>{number}</option>)}
@@ -161,7 +163,7 @@ export function LiveHistory({enabled,calls,visibleCalls,setCalls,detail,selectDe
       <dl className="bd-facts">{Object.entries({Agent:call.agentName,Language:call.language,Duration:duration(call.duration),Direction:"Outbound",...(call.callerId ? {"Caller ID":call.callerId} : {})}).map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
       {call.carrierCharge && <p className="bd-form-note"><b>Vobiz charge</b> {new Intl.NumberFormat("en-IN",{style:"currency",currency:call.carrierCharge.currency}).format(call.carrierCharge.amountMinor/100)} for {call.carrierCharge.billableSeconds} billed seconds.</p>}
       {call.summary && <><h4>Carrier summary</h4><p>{call.summary}</p></>}
-      {call.review ? <><h4>AI call notes</h4><p>{call.review.summary}</p>{call.review.nextStep && <p><b>Next step</b> {call.review.nextStep}</p>}</> : enabled && call.hasReceipt && call.status==="completed" && call.transcript.some(line=>line.speaker==="Contact") && <div>
+      {call.review ? <><h4>AI call notes</h4><p>{call.review.summary}</p>{call.review.nextStep && <p><b>Next step</b> {call.review.nextStep}</p>}{call.review.property && <InlineLink href="/workspace/follow-ups?mode=real">Open property follow-ups</InlineLink>}</> : enabled && call.hasReceipt && call.status==="completed" && call.transcript.some(line=>line.speaker==="Contact") && <div>
         <Button secondary busy={busy || autoRefreshing} onClick={()=>void action("review")}>Generate AI call notes</Button>
         <p className="bd-form-note">Sarvam reads the transcript to suggest a summary and next step.</p>
       </div>}

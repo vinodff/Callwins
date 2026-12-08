@@ -4,6 +4,7 @@ type AgentDraft = {brief:string;language:Language;voice?:string};
 const sessionKey="callswins.agent-draft";
 const confirmationPrefix="callswins.confirming-agent-draft:";
 const draftPath="/workspace/agents?draft=1";
+export const propertyPresetPath="/workspace/agents?property=1";
 
 function confirmationKey(email:string) {
   return confirmationPrefix+email.trim().toLowerCase();
@@ -43,7 +44,8 @@ export function takeAgentDraft(email?:string) {
 }
 
 export function saveDraftForConfirmation(email:string,query:URLSearchParams) {
-  const draft=query.get("draft")==="1" ? takeAgentDraft(email) : parseDraft({brief:query.get("brief"),language:query.get("language"),voice:query.get("voice")});
+  const draft=query.get("next")===propertyPresetPath ? "property" : query.get("draft")==="1" ? takeAgentDraft(email) :
+    parseDraft({brief:query.get("brief"),language:query.get("language"),voice:query.get("voice")});
   if (!draft) return null;
   const key=confirmationKey(email);
   const now=Date.now();
@@ -64,22 +66,28 @@ export function saveDraftForConfirmation(email:string,query:URLSearchParams) {
 function pendingDraft(storage:Storage,key:string,now:number) {
   try {
     const saved=JSON.parse(storage.getItem(key) || "null") as {draft?:unknown;expiresAt?:number} | null;
-    return saved && typeof saved.expiresAt==="number" && saved.expiresAt>now ? parseDraft(saved.draft) : null;
+    if (!saved || typeof saved.expiresAt!=="number" || saved.expiresAt<=now) return null;
+    return saved.draft==="property" ? "property" : parseDraft(saved.draft);
   } catch {return null;}
 }
 
-function recoverDraft(location:"sessionStorage"|"localStorage",key:string,email:string) {
+function recoverDraft(location:"sessionStorage"|"localStorage",key:string,email:string,propertyOnly:boolean) {
   try {
     const storage=window[location];
     const draft=pendingDraft(storage,key,Date.now());
+    if (draft==="property") {
+      storage.removeItem(key);
+      return propertyPresetPath;
+    }
+    if (propertyOnly && draft) return null;
     if (draft && !saveAgentDraft(draft,email)) return null;
     storage.removeItem(key);
     return draft ? draftPath : null;
   } catch {return null;}
 }
 
-export function restoreConfirmedDraft(email:string | undefined) {
+export function restoreConfirmedDraft(email:string | undefined,propertyOnly=false) {
   if (!email) return null;
   const key=confirmationKey(email);
-  return recoverDraft("sessionStorage",key,email) || recoverDraft("localStorage",key,email);
+  return recoverDraft("sessionStorage",key,email,propertyOnly) || recoverDraft("localStorage",key,email,propertyOnly);
 }

@@ -21,6 +21,21 @@ const script: Record<Language, Lines> = {
 const summaries: Record<Outcome, string> = {
   interested: "Requested more information.", callback: "Asked for a callback.", declined: "Declined further information.", "no-answer": "The simulated call was unanswered.",
 };
+
+const propertyPractice={
+  Telugu:{
+    qualify:"మీ బడ్జెట్ ఎంత? ప్రాజెక్ట్ చూడటానికి మీకు ఎప్పుడు వీలవుతుంది?",
+    interested:"నా బడ్జెట్ 80 లక్షలు. ఈ వారాంతంలో వచ్చి చూడగలనా?",
+    callback:"రేపు సాయంత్రం ఆరు గంటల తర్వాత కాల్ చేయండి.",
+    next:"మీకు అనుకూలమైన సమయాన్ని మా బృందానికి తెలియజేస్తాను.",
+  },
+  English:{
+    qualify:"What budget are you working with, and when could you come for a visit?",
+    interested:"My budget is ₹80 lakh. Could I visit this weekend?",
+    callback:"Could you call tomorrow after 6 pm?",
+    next:"I’ll pass your preferred time to the team.",
+  },
+} as const;
 type TalkingPoints = [string, string, string, string, string];
 // Opening lines for inbound calls, requested callbacks, appointments, renewals and enquiries.
 const topics: Record<Language, TalkingPoints> = {
@@ -47,6 +62,17 @@ export const simulatedProvider: CallProvider = {
       { speaker: "Agent", text: `${lines[0]} ${contact.name}. ${opening} ${topic}` },
       { speaker: "Contact", text: lines[outcomes.indexOf(outcome) + 2] },
     ];
+    const property=agent.property;
+    const practice=agent.language==="English" || agent.language==="Telugu" ? propertyPractice[agent.language] : undefined;
+    let propertyDetails:Call["propertyDetails"];
+    let summary=summaries[outcome];
+    if (property && practice && (outcome==="interested" || outcome==="callback")) {
+      transcript[0].text=`${lines[0]} ${contact.name}. ${opening} ${property.name}, ${property.location}. ${practice.qualify}`;
+      transcript[1].text=practice[outcome];
+      transcript.push({speaker:"Agent",text:practice.next});
+      propertyDetails=outcome==="interested" ? {budget:"₹80 lakh",preferredVisit:"This weekend"} : {callbackTime:"Tomorrow after 6 pm"};
+      summary=outcome==="interested" ? "Sample buyer has a ₹80 lakh budget and asked about a weekend visit." : "Sample buyer requested a callback tomorrow after 6 pm.";
+    }
     const actions: NonNullable<Call["actions"]> = [{type:"crm",detail:"Prepared a contact outcome update",simulated:true}];
     if (outcome === "interested" && booking) actions.push({type:"calendar",detail:"Prepared a suggested booking",simulated:true});
     if (outcome === "interested" && /send|whatsapp|message/i.test(agent.brief)) actions.push({type:"whatsapp",detail:"Prepared a follow-up message",simulated:true});
@@ -56,8 +82,8 @@ export const simulatedProvider: CallProvider = {
     return {
       id, agentId: agent.id, agentName: agent.name, contactId: contact.id, name: contact.name, phone: contact.phone,
       language: agent.language, direction, source, campaignId, outcome, simulated: true, createdAt: new Date().toISOString(),
-      duration: outcome === "no-answer" ? 0 : 20 + index % 94, transcript, summary: summaries[outcome],
-      previousCallId:previous?.id,brief:agent.brief,actions,webhook:{payload,signature:"sha256="+createHmac("sha256",signingSecret).update(payload).digest("hex"),delivered:false},
+      duration: outcome === "no-answer" ? 0 : 20 + index % 94, transcript, summary,
+      previousCallId:previous?.id,brief:agent.brief,property,propertyDetails,actions,webhook:{payload,signature:"sha256="+createHmac("sha256",signingSecret).update(payload).digest("hex"),delivered:false},
     };
   },
 };

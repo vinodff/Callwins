@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { ApiError, phoneNumber } from "../lib/domain";
+import { contactHasOptedOut } from "../lib/property";
 import type { Workspace } from "../lib/types";
 
 const indianNumber = /^\+91\d{10}$/;
@@ -39,7 +40,7 @@ export function readRecipients(owner:string, workspace?:Workspace) {
 }
 
 export function ensureContactAllowsCalls(workspace:Workspace, phone:string) {
-  if (workspace.contacts.some(contact=>contact.phone===phone && contact.dnd)) {
+  if (contactHasOptedOut(workspace,phone)) {
     throw new ApiError("This contact is on your do-not-call list.",409);
   }
 }

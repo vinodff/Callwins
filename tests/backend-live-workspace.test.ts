@@ -18,6 +18,7 @@ import { liveCapabilities, presentLiveCall, refreshLiveCall, reviewLiveCall, sub
 const phone="+919123450001";
 const operator:LiveOperator={id:"operator-1",email:"operator@example.test",name:"Operator",trustedIdentity:true};
 const gateway="https://test-gateway.invalid/jobs";
+const project={name:"Example Heights",location:"Kompally",priceGuide:"From ₹75 lakh",details:"2 BHK homes",visitNotes:"Sales team confirms visit times"};
 process.env.TAALPOST_DB_PATH=join(mkdtempSync(join(tmpdir(),"taalpost-live-workspace-")),"private.sqlite");
 
 beforeEach(()=>{
@@ -233,6 +234,78 @@ test("AI review requires a completed conversation and a trusted receipt, then pe
   assert.deepEqual((await reviewLiveCall(operator,request,read,update,noNetwork)).review,expected);
   await update(s=>{s.liveCalls![0].gatewayId="different-review-job";});
   await assert.rejects(reviewLiveCall(operator,request,read,update,noNetwork),/could not be verified/);
+});
+
+test("refreshing a completed property call stores extracted facts and one follow-up",async()=>{
+  const {input,update,read}=fixtures();
+  await update(state=>{state.agents[0].property=project;});
+  await submitLiveCall(operator,input,update,async(url,init)=>{
+    assert.equal(String(url),gateway+"/property");
+    assert.deepEqual(JSON.parse(String(init?.body)).property,project);
+    return json({id:"property-call"});
+  });
+  await update(state=>{state.agents[0].property={...project,name:"New project"};});
+  const transcript=[{speaker:"Contact",text:"80 lakh. Call me on Saturday morning."}];
+  const review={summary:"The customer requested a callback.",nextStep:"Confirm a Saturday time.",outcome:"callback",property:{budget:"80 lakh",callbackTime:"Saturday morning"}};
+  let reviewRequests=0;
+  const send:typeof fetch=async(url,init)=>{
+    if (init?.method==="POST") {
+      assert.equal(String(url),gateway+"/property-call/review");
+      reviewRequests++;
+      return json({review});
+    }
+    return json({id:"property-call",status:"completed",duration:21,transcript});
+  };
+  const refresh={id:input.id};
+  const completed=await refreshLiveCall(operator,refresh,read,update,send);
+  assert.equal(completed.status,"completed");
+  assert.deepEqual(presentLiveCall(completed).review,review);
+  await refreshLiveCall(operator,refresh,read,update,send);
+  const followUps=(await read()).propertyFollowUps;
+  assert.equal(followUps?.length,1);
+  assert.equal(followUps[0].projectName,project.name);
+  assert.equal(followUps[0].sourceCallId,input.id);
+  assert.deepEqual(followUps[0].details,review.property);
+  assert.equal(reviewRequests,1);
+});
+
+test("property review outages leave the completed call available for a manual retry",async()=>{
+  const {input,update,read}=fixtures();
+  await update(state=>{state.agents[0].property=project;});
+  await submitLiveCall(operator,input,update,async()=>json({id:"property-retry"}));
+  const transcript=[{speaker:"Contact",text:"Please ask a salesperson about availability."}];
+  const review={summary:"The customer needs current availability.",nextStep:"Ask sales to check availability.",outcome:"unclear",property:{needsHuman:true}};
+  let reviewRequests=0;
+  const send:typeof fetch=async(_url,init)=>{
+    if (init?.method==="POST") {
+      reviewRequests++;
+      return reviewRequests===1 ? new Response(null,{status:503}) : json({review});
+    }
+    return json({id:"property-retry",status:"completed",duration:21,transcript});
+  };
+  const refresh={id:input.id};
+  const completed=await refreshLiveCall(operator,refresh,read,update,send);
+  assert.equal(completed.status,"completed");
+  assert.deepEqual(completed.transcript,transcript);
+  assert.equal(completed.review,undefined);
+  await refreshLiveCall(operator,refresh,read,update,send);
+  assert.equal(reviewRequests,1);
+  const reviewed=await reviewLiveCall(operator,refresh,read,update,send);
+  assert.deepEqual(reviewed.review,review);
+  assert.equal((await read()).propertyFollowUps?.length,1);
+});
+
+test("a legacy gateway cannot dial a property call with the project facts ignored",async()=>{
+  const {input,update}=fixtures();
+  await update(state=>{state.agents[0].property=project;});
+  const rejected=await submitLiveCall(operator,input,update,async(url,init)=>{
+    assert.equal(String(url),gateway+"/property");
+    assert.equal(init?.method,"POST");
+    return new Response(null,{status:404});
+  });
+  assert.equal(rejected.status,"failed");
+  assert.match(rejected.summary || "",/Update the live calling gateway/);
+  assert.equal(rejected.gatewayId,undefined);
 });
 
 test("live API requires session and provisioned local identity; workspace JSON excludes gateway internals",async()=>{

@@ -1,8 +1,9 @@
 import { ApiError, field, phoneNumber } from "./domain";
-import type { Language } from "./types";
+import type { Language, PropertyProject } from "./types";
 
 export interface OutboundJob {
   requestId: string; agentId: string; language: Language; brief: string; contactName: string; phone: string; callerId?: string;
+  property?: PropertyProject;
 }
 export interface CarrierReceipt { id: string; status: "queued"; simulated: false }
 
@@ -36,12 +37,14 @@ export async function queueCarrierCall(job: OutboundJob, send: typeof fetch = fe
   if (!endpoint || !token) throw new ApiError("The live gateway requires a URL and server token.",503);
   const url = new URL(endpoint);
   if (url.protocol !== "https:" || url.username || url.password) throw new ApiError("Configure an HTTPS telephony gateway.",503);
+  if (job.property) url.pathname=url.pathname.replace(/\/$/,"")+"/property";
   const requestId = field(job.requestId,"Request ID",128);
-  const payload = { phone:phoneNumber(job.phone), contactName:field(job.contactName,"Contact name",100), agentId:field(job.agentId,"Agent ID",100), language:job.language, brief:field(job.brief,"Call brief",4000), ...(job.callerId ? {callerId:phoneNumber(job.callerId)} : {}) };
+  const payload = { phone:phoneNumber(job.phone), contactName:field(job.contactName,"Contact name",100), agentId:field(job.agentId,"Agent ID",100), language:job.language, brief:field(job.brief,"Call brief",4000), ...(job.callerId ? {callerId:phoneNumber(job.callerId)} : {}), ...(job.property ? {property:job.property} : {}) };
   let response:Response;
   try {
     response = await send(url,{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json","Idempotency-Key":requestId},body:JSON.stringify(payload),redirect:"error",signal:AbortSignal.timeout(10000)});
   } catch { throw new ApiError("Carrier receipt unavailable. Retry using the same request ID.",503); }
+  if (job.property && response.status===404) throw new ApiError("Update the live calling gateway before placing property calls.",422);
   if ([422,429].includes(response.status) && response.headers.get("content-type")?.startsWith("application/json")) {
     const body=await response.json().catch(()=>null) as {reason?:string} | null;
     if (response.status===422 && body?.reason==="caller_id_unavailable") throw new ApiError("Choose an active Vobiz caller ID and try again.",422);

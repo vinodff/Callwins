@@ -6,6 +6,7 @@ import { channelLinks } from "../components/public/channels";
 import { VoiceGallery } from "../components/public/VoiceGallery";
 import { Walkthrough, PlatformDetails } from "../components/public/Walkthrough";
 import { HeroSample } from "../components/public/HeroSample";
+import propertyDemo from "../components/public/PropertyDemo.module.css";
 
 const questions=[
   ["How can I try a call?", "Describe a task in the agent builder, then create an account or enter a demo workspace. Save the agent and start a simulated call to see the transcript and outcome."],
@@ -21,7 +22,10 @@ export default function Home() {
       <div className="tp-hero-intro"><div className="tp-hero-title"><Link href="/languages" className="tp-greeting"><Globe2 size={14}/><span>7 languages</span><span className="tp-greeting-word" lang="hi">नमस्ते</span><ArrowRight size={12}/></Link>
       <h1>Follow up in your customer’s language.</h1>
       <p className="tp-hero-lead">Try a voice agent for enquiries, reminders, or callbacks. See what the customer said and what to do next.</p>
-      <a className="bd-btn bd-btn-primary tp-hero-start" href="#builder">Try a free practice call <ArrowRight size={16}/></a></div><HeroSample/></div>
+      <div className={propertyDemo.homeActions}>
+        <a className="bd-btn bd-btn-primary" href="#builder">Try a free practice call <ArrowRight size={16} aria-hidden="true"/></a>
+        <Link className="tp-text-link" href="/site-visit-demo">Try a property call <ArrowRight size={16} aria-hidden="true"/></Link>
+      </div></div><HeroSample/></div>
       <div className="tp-channel-strip">{channelLinks.map(({href,title,detail,icon:Icon})=><Link key={href} href={href}><span className="tp-channel-icon"><Icon size={18}/></span><span><strong>{title}</strong><small>{detail}</small></span></Link>)}</div>
       <BriefBuilder/>
       <div className="tp-hero-foot"><span><Check size={15}/> Free demo workspace</span><i/>No card needed<i/>Simulated calls</div>

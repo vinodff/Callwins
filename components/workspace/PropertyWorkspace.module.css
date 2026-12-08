@@ -1,0 +1,178 @@
+.agentActions,
+.agentProject,
+.mode,
+.badges,
+.cardActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.agentProject {
+  justify-content: space-between;
+  font-size: 13px;
+}
+
+.agentProject span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+
+.projectFields {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+  margin: 0;
+  padding: 15px;
+  border: 1px solid var(--bd-line);
+  border-radius: 10px;
+}
+
+.projectFields legend {
+  padding-inline: 6px;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.mode {
+  margin-bottom: 13px;
+}
+
+.mode button,
+.action {
+  min-height: 38px;
+  padding: 7px 12px;
+  border: 1px solid var(--bd-line);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--bd-ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.mode button[aria-pressed="true"] {
+  border-color: #d4c0ee;
+  background: #efe9fa;
+  color: #563288;
+}
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(3,minmax(0,1fr));
+  gap: 10px;
+  margin: 0 0 19px;
+}
+
+.stats div {
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 5px;
+  padding: 13px;
+  border: 1px solid var(--bd-line);
+  border-radius: 10px;
+  background: #fff;
+}
+
+.stats dt,
+.details dt,
+.followUpHead p,
+.slots span {
+  color: var(--bd-muted);
+  font-size: 13px;
+}
+
+.stats dd {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 650;
+}
+
+.inbox,
+.followUp,
+.availability {
+  display: grid;
+  min-width: 0;
+  gap: 14px;
+}
+
+.inboxTitle,
+.followUpHead h3 {
+  font-size: 19px;
+  font-weight: 650;
+}
+
+.followUp,
+.availability {
+  padding: 17px;
+  overflow-wrap: anywhere;
+}
+
+.followUpHead,
+.slots li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.followUpHead p {
+  padding-top: 4px;
+}
+
+.badges .stage {
+  background: #f1eafb;
+  color: #563288;
+}
+
+.signal {
+  color: #79451d;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.details {
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(min(165px,100%),1fr));
+  gap: 12px 18px;
+  margin: 0;
+}
+
+.details dd {
+  margin: 3px 0 0;
+  font-size: 14px;
+}
+
+.availability {
+  margin-top: 20px;
+}
+
+.slots {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.slots li {
+  align-items: center;
+  padding: 10px 0;
+  border-top: 1px solid var(--bd-line);
+}
+
+.slots span {
+  display: block;
+}
+
+@media (max-width: 400px) {
+  .stats div {
+    padding: 8px;
+  }
+
+  .stats dt {
+    font-size: 12px;
+  }
+}

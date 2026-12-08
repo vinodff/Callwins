@@ -1,4 +1,4 @@
-export const sections = ["overview", "agents", "leads", "campaigns", "contacts", "calls", "connections", "usage", "settings"] as const;
+export const sections = ["overview", "agents", "leads", "follow-ups", "campaigns", "contacts", "calls", "connections", "usage", "settings"] as const;
 export type Section = (typeof sections)[number];
 
 export function isSection(value: string): value is Section {

@@ -5,12 +5,13 @@ import Link from "next/link";
 import { ArrowLeft, ArrowRight, AudioLines, LoaderCircle, Play } from "lucide-react";
 import { api, messageOf } from "./http";
 import { Brand } from "./Brand";
-import { hasAgentDraft, restoreConfirmedDraft, saveDraftForConfirmation } from "./agentDraft";
+import { hasAgentDraft, propertyPresetPath, restoreConfirmedDraft, saveDraftForConfirmation } from "./agentDraft";
 
 type AuthReply = { user?: { id: string; email?:string } | null; message?: string; url?:string; capabilities?:{google:boolean; recovery:boolean} };
 
 function destination(query: URLSearchParams, email?:string) {
   const next = query.get("next");
+  if (next===propertyPresetPath) return restoreConfirmedDraft(email,true) || next;
   if (next && next.length<=1200 && /^\/workspace(?:\/[a-z-]+)?(?:\?[^#\\\r\n]*)?$/.test(next)) return next;
   if (query.get("draft")==="1") return hasAgentDraft(email) ? "/workspace/agents?draft=1" : restoreConfirmedDraft(email) || "/workspace";
   const draft = new URLSearchParams();

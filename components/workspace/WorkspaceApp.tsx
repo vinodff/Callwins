@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Activity, AudioLines, BookUser, Check, ChevronRight, CircleAlert, CreditCard, LayoutDashboard, LogOut, Menu, MessagesSquare, Plug, Radio, Settings2, X, Zap } from "lucide-react";
+import { Activity, AudioLines, BookUser, CalendarClock, Check, ChevronRight, CircleAlert, CreditCard, LayoutDashboard, LogOut, Menu, MessagesSquare, Plug, Radio, Settings2, X, Zap } from "lucide-react";
 import type { Command, Workspace } from "../../lib/types";
 import { Agents } from "./Agents";
 import { Campaigns } from "./Campaigns";
@@ -10,6 +10,7 @@ import { Contacts } from "./Records";
 import { Calls } from "./Calls";
 import { Settings } from "./Settings";
 import { Leads } from "./Leads";
+import { FollowUps } from "./FollowUps";
 import { PhoneNumbers } from "./Numbers";
 import { Connections } from "../workspace-extra/Connections";
 import { Usage } from "../workspace-extra/Usage";
@@ -27,6 +28,7 @@ const nav = [
   { id: "overview", label: "Overview", icon: LayoutDashboard },
   { id: "agents", label: "Voice agents", icon: AudioLines },
   { id: "leads", label: "Instant leads", icon: Zap },
+  { id: "follow-ups", label: "Follow-ups", icon: CalendarClock },
   { id: "campaigns", label: "Campaigns", icon: Radio },
   { id: "contacts", label: "Contacts", icon: BookUser },
   { id: "calls", label: "Conversations", icon: MessagesSquare },
@@ -58,6 +60,7 @@ export function WorkspaceApp({ section, campaignWorker }: { section: Section; ca
       : previous);
   },[]);
   const [failure, setFailure] = useState("");
+  const [refreshError,setRefreshError]=useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -67,16 +70,31 @@ export function WorkspaceApp({ section, campaignWorker }: { section: Section; ca
   const navigation = useRef<HTMLElement>(null);
   const updating = useRef(false);
   const locked = useRef(false);
+  const readVersion=useRef(0);
+  const hasLoaded=useRef(false);
   const [tickError, setTickError] = useState("");
   const routeToLogin = useCallback(() => {
     router.replace("/login?next=" + encodeURIComponent(window.location.pathname + window.location.search));
   }, [router]);
   const load = useCallback(async () => {
+    if (locked.current) return;
+    const version=++readVersion.current;
     setFailure("");
-    try { setData(await api<Workspace>("/api/workspace")); }
-    catch (e) { if (e instanceof RequestError && e.status === 401) routeToLogin(); else setFailure(messageOf(e)); }
+    setRefreshError("");
+    try {
+      const latest=await api<Workspace>("/api/workspace");
+      if (version!==readVersion.current) return;
+      hasLoaded.current=true;
+      setData(latest);
+    } catch (e) {
+      if (version!==readVersion.current) return;
+      if (e instanceof RequestError && e.status===401) routeToLogin();
+      else if (hasLoaded.current) setRefreshError(messageOf(e));
+      else setFailure(messageOf(e));
+    }
   }, [routeToLogin]);
-  useEffect(() => { void load(); }, [load]);
+  const viewingFollowUps=section==="follow-ups";
+  useEffect(() => { void load(); }, [load,viewingFollowUps]);
   useEffect(() => { setDrawer(false); setNotice(""); setError(""); }, [section]);
   useEffect(() => {
     if (!drawer) return;
@@ -111,7 +129,8 @@ export function WorkspaceApp({ section, campaignWorker }: { section: Section; ca
   async function mutate(command: Command, success?: string) {
     if (locked.current) return false;
     locked.current = true;
-    setBusy(true); setError(""); setNotice(""); setTickError("");
+    readVersion.current++;
+    setBusy(true); setError(""); setNotice(""); setTickError("");setRefreshError("");
     try {
       while (updating.current) await new Promise(resolve => setTimeout(resolve, 30));
       setData(await api<Workspace>("/api/workspace", command));
@@ -129,6 +148,7 @@ export function WorkspaceApp({ section, campaignWorker }: { section: Section; ca
     const tick = setInterval(async () => {
       if (updating.current || locked.current) return;
       updating.current = true;
+      readVersion.current++;
       try {
         if (campaignWorker) {
           const next=await api<Workspace>("/api/workspace");
@@ -172,9 +192,10 @@ export function WorkspaceApp({ section, campaignWorker }: { section: Section; ca
       </div>
       <div className="bd-content">
         {error && <div className="bd-alert" role="alert"><CircleAlert size={16}/>{error}<button type="button" aria-label="Dismiss error" className="bd-icon" onClick={() => setError("")}><X size={15}/></button></div>}
+        {refreshError && <div className="bd-alert" role="alert">{refreshError}<button type="button" className="bd-textlink" onClick={()=>void load()}>Refresh workspace</button></div>}
         {tickError && <div className="bd-alert" role="alert">{tickError}<button onClick={() => setTickError("")} className="bd-textlink">Retry processing</button></div>}
         {failure ? <div className="bd-empty"><h2>Workspace unavailable</h2><p role="alert">{failure}</p><button className="bd-btn bd-primary" onClick={() => void load()}>Try again</button></div> : !props ? <div className="bd-loading" role="status"><Activity size={24}/> Loading your workspace…</div> :
-          section === "overview" ? <Overview {...props} live={live}/> : section === "agents" ? <Agents {...props} live={live} onNumbersChange={updateRecipients}/> : section === "leads" ? <Leads {...props}/> : section === "campaigns" ? <Campaigns {...props} campaignWorker={campaignWorker}/> : section === "contacts" ? <Contacts {...props}/> : section === "calls" ? <Calls {...props} liveEnabled={live.enabled || live.canManageRecipients}/> : section === "usage" ? <Usage {...props}/> : section === "connections" ? <Connections {...props} phoneNumbers={live.canManageRecipients ? <PhoneNumbers numbers={live.numbers} onNumbersChange={updateRecipients}/> : undefined}/> : <Settings {...props}/>}
+          section === "overview" ? <Overview {...props} live={live}/> : section === "agents" ? <Agents {...props} live={live} onNumbersChange={updateRecipients}/> : section === "leads" ? <Leads {...props}/> : section === "follow-ups" ? <FollowUps {...props}/> : section === "campaigns" ? <Campaigns {...props} campaignWorker={campaignWorker}/> : section === "contacts" ? <Contacts {...props}/> : section === "calls" ? <Calls {...props} liveEnabled={live.enabled || live.canManageRecipients}/> : section === "usage" ? <Usage {...props}/> : section === "connections" ? <Connections {...props} phoneNumbers={live.canManageRecipients ? <PhoneNumbers numbers={live.numbers} onNumbersChange={updateRecipients}/> : undefined}/> : <Settings {...props}/>}
       </div>
       {notice && <div className="bd-toast" role="status"><Check size={17}/>{notice}</div>}
     </main>

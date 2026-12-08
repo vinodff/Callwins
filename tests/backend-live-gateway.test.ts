@@ -17,17 +17,19 @@ const config={token,origin:"https://gateway.example.test",from:"+12025550121",au
 interface CarrierRequest { answer_url:string; ring_url:string; hangup_url:string; to:string; from:string }
 const secondCaller="+919000000012";
 const review={summary:"The contact asked for the appointment time.",nextStep:"Confirm a time.",outcome:"callback" as const};
+const property={name:"Example Heights",location:"Kompally",priceGuide:"From ₹75 lakh",details:"2 BHK homes",visitNotes:"Sales team confirms visit times"};
+const propertyReview={...review,property:{callbackTime:"Saturday morning"}};
 async function start(database=":memory:", uncertain=false, inventory?:()=>Response | Promise<Response>) {
   const carrier:CarrierRequest[]=[];
-  const fixture:{callbacks?:RecognitionCallbacks;buffers:Buffer[];closed:boolean;prompts:string[];reviews:number}={buffers:[],closed:false,prompts:[],reviews:0};
+  const fixture:{callbacks?:RecognitionCallbacks;buffers:Buffer[];closed:boolean;prompts:string[];spoken:string[];context?:Parameters<SpeechProvider["reply"]>[0]["context"];reviews:number}={buffers:[],closed:false,prompts:[],spoken:[],reviews:0};
   const speech: SpeechProvider={
     openRecognition(_language,callbacks) {fixture.callbacks=callbacks; return {write:audio=>fixture.buffers.push(audio),close:()=>{fixture.closed=true;}};},
-    async reply({history}) {fixture.prompts.push(history[history.length-1].content); return "Fixture response";},
-    async *synthesize() {yield Buffer.alloc(640,255);},
-    async review(turns) {
+    async reply({history,context}) {fixture.prompts.push(history[history.length-1].content); fixture.context=context; return "Fixture response";},
+    async *synthesize(text) {fixture.spoken.push(text);yield Buffer.alloc(640,255);},
+    async review(turns,context) {
       fixture.reviews++;
       assert.equal(turns.at(-1)?.text,"Please send me the time.");
-      return review;
+      return context?.property ? propertyReview : review;
     },
   };
   const gateway=createGateway({...config,database,enabledLanguages:["Hindi"]},speech,async (url,options)=>{
@@ -50,8 +52,8 @@ async function start(database=":memory:", uncertain=false, inventory?:()=>Respon
   gateway.server.listen(0,"127.0.0.1");
   await once(gateway.server,"listening");
   const base="http://127.0.0.1:"+(gateway.server.address() as AddressInfo).port;
-  function submit(key:string,data:unknown=input,auth="Bearer "+token) {
-    return fetch(base+"/jobs",{method:"POST",headers:{authorization:auth,"content-type":"application/json","idempotency-key":key},body:JSON.stringify(data)});
+  function submit(key:string,data:unknown=input,auth="Bearer "+token,route="/jobs") {
+    return fetch(base+route,{method:"POST",headers:{authorization:auth,"content-type":"application/json","idempotency-key":key},body:JSON.stringify(data)});
   }
   function localUrl(remote:string,socket=false) {
     const u=new URL(remote);
@@ -86,6 +88,41 @@ test("live gateway authenticates and validates before reserving a call",async ()
     assert.equal((await g.webhook(g.carrier[0].answer_url.replace(/cap=.*/,"cap=invalid"))).status,404);
     await g.webhook(g.carrier[0].ring_url);
     assert.equal((await g.webhook(g.carrier[0].ring_url,{CallUUID:randomUUID()})).status,403);
+  } finally {await g.gateway.close();}
+});
+test("property jobs authenticate, deduplicate and use the saved project during the call",async()=>{
+  const g=await start();
+  try {
+    const key=randomUUID();
+    const payload={...input,property};
+    const route="/jobs/property";
+    const auth="Bearer "+token;
+    assert.equal((await g.submit(key,payload,"Bearer wrong",route)).status,401);
+    assert.equal((await g.submit(key,payload)).status,422);
+    assert.equal((await g.submit(key,{...input,property:{...property,location:""}},auth,route)).status,422);
+    assert.equal(g.carrier.length,0);
+    const accepted=await g.submit(key,payload,auth,route);
+    assert.equal(accepted.status,202);
+    const {id}=await accepted.json();
+    assert.deepEqual(await (await g.submit(key,payload,auth,route)).json(),{id});
+    assert.equal((await g.submit(key,{...input,property:{...property,name:"Another project"}},auth,route)).status,409);
+    assert.equal(g.carrier.length,1);
+    const call=g.carrier[0];
+    const xml=await (await g.webhook(call.answer_url)).text();
+    const target=xml.match(/<Stream[^>]*>([^<]+)<\/Stream>/)?.[1];
+    assert.ok(target);
+    const ws=new WebSocket(g.localUrl(target,true));
+    await once(ws,"open");
+    const initialAudio=once(ws,"message");
+    ws.send(JSON.stringify({event:"start",start:{streamId:randomUUID(),callId:carrierId,mediaFormat:{encoding:"audio/x-mulaw",sampleRate:8000}}}));
+    await initialAudio;
+    assert.match(g.fixture.spoken[0],/Example Heights/);
+    assert.doesNotMatch(g.fixture.spoken[0],/Demo contact/);
+    g.fixture.callbacks!.onTranscript("Please send me the time.");
+    assert.deepEqual(g.fixture.context,{property,recipientName:"Demo contact"});
+    await g.webhook(call.hangup_url,{Duration:"24",HangupCause:"NORMAL_CLEARING"});
+    assert.equal((await g.get(id)).status,"completed");
+    assert.deepEqual(await (await fetch(g.base+`/jobs/${id}/review`,{method:"POST",headers:{Authorization:auth}})).json(),{review:propertyReview});
   } finally {await g.gateway.close();}
 });
 test("an overlapping request returns the accepted receipt despite a changed number list",async ()=>{

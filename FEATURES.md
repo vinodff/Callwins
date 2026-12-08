@@ -22,6 +22,8 @@ The inventory follows Outpero's public product and pricing descriptions. Its sig
 | 16 | P1 | Usage and wallet | Live usage by date, status and agent. Settled Vobiz call charges show with reporting coverage. | AI provider costs and wallet payments are outside the live report. |
 | 17 | P1 | Live call summaries and next steps | On-demand Sarvam notes with transcript and follow-up suggestion. | Call recordings and custom extraction fields pending. |
 | 18 | P2 | Carrier compliance and dispatch recovery | Approved test destinations and same-request retry for an uncertain receipt. | Production carrier route and registration. |
+| 19 | P0 | Telugu property-enquiry agent and public demo | Editable project facts, guided practice, and structured notes after an approved property test syncs. | Updated calling gateway for live property tests. |
+| 20 | P0 | Property follow-up inbox and site visit schedule | Consented website enquiries, requested callbacks, 30-minute reservations, rescheduling, and attendance. Practice and real reservations are separate. | Live carrier tests still use approved numbers. Booking is inside CallsWins. |
 
 All three migrations were exercised on isolated PostgreSQL 18.4 and applied to hosted Supabase. Hosted checks confirmed guest sign-in, persisted lead intake and workspace isolation. The Vobiz outbound path has completed a live test. The additional number and review workflows are exercised with provider fixtures.
 
@@ -37,3 +39,14 @@ Start with small real-estate teams that follow up on new enquiries in Telugu. As
 | 4 | Translate the core workspace and keep setup guided | Staff can create agents, read results, and recover from errors in Telugu, Hindi, or English. | Completion without help across languages, devices, and keyboard use |
 
 Live lead-triggered calling, live bulk campaigns, and delivery to calendar or CRM still need production connections. The existing practice flow is ready for usability sessions while those connections are developed.
+
+## Try the property pilot
+
+1. Open **Try a property call** from the CallsWins homepage, try a sample case, and choose **Set up my property agent**. Add the project's verified details before placing an approved test call.
+2. Run an interested or callback practice call. Open **Follow-ups → Practice** to review the result and try booking a slot without using real availability.
+3. For a real prospect who agreed to receive a call, use **Instant leads → Save to property follow-ups**, or connect one form through **Settings → Lead intake API**. A saved enquiry creates a task for your team. An approved operator can prepare a live test from the enquiry and confirm the recipient separately.
+4. Open **Follow-ups → Enquiries and live tests**. Add times when your team can show the property, reserve a slot once the buyer agrees, then record attendance after the visit.
+
+For a website integration, send `mode: "property-enquiry"`, `name`, `phone`, and `permissionToCall: true`. The form can also send `source`, `budget`, `preferredArea`, or `timeline`. Set the `X-Lead-Secret` header from your server and use the same `Idempotency-Key` for retries of that submission. The accepted response includes `followUpId`.
+
+The reservation records the agreed time inside CallsWins. Buyer confirmations, Google Calendar sync, and automatic outbound callbacks require a separate connection. For the pilot, compare attended visits per 100 eligible enquiries with the team's usual follow-up.

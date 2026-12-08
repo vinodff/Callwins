@@ -6,7 +6,8 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { WebSocket, WebSocketServer } from "ws";
-import { languages, type Language, type LiveCallReview, type LiveCarrierCharge } from "../lib/types";
+import { readPropertyProject } from "../lib/property-data";
+import { languages, type Language, type LiveCallReview, type LiveCarrierCharge, type PropertyProject } from "../lib/types";
 import { fetchVobizCharge, readCarrierCharge } from "./carrier-charge";
 import { listVobizCallerIds } from "./carrier-numbers";
 import { readCallReview } from "./review";
@@ -14,7 +15,7 @@ import { createSpeechProvider, type SpeechProvider } from "./speech";
 
 type Status = "queued" | "ringing" | "connected" | "completed" | "failed" | "no-answer" | "busy";
 type Turn = { speaker: "Agent" | "Contact"; text: string };
-interface JobInput { phone: string; contactName: string; agentId: string; language: Language; brief: string; callerId?: string }
+interface JobInput { phone: string; contactName: string; agentId: string; language: Language; brief: string; callerId?: string; property?: PropertyProject }
 interface Row { id: string; fingerprint: string; input: string; status: Status; duration: number; transcript: string; summary: string; created: number; connected: number | null; carrier: string | null }
 interface Config { token: string; origin: string; authId: string; authToken: string; from: string; database: string; maxCalls: number; enabledLanguages?: Language[] }
 
@@ -30,6 +31,15 @@ const greetings: Record<Language, string> = {
   Kannada: "ನಮಸ್ಕಾರ. ನಾನು ಎಐ ಕರೆ ಸಹಾಯಕ. ಈಗ ಮಾತನಾಡಲು ಅನುಕೂಲವೇ?",
   Malayalam: "നമസ്കാരം. ഞാൻ ഒരു എ ഐ കോൾ സഹായിയാണ്. ഇപ്പോൾ സംസാരിക്കാൻ സൗകര്യമാണോ?",
   Marathi: "नमस्कार. मी एआय कॉल सहाय्यक आहे. आत्ता बोलायला वेळ आहे का?",
+};
+const propertyGreetings:Record<Language,(name:string)=>string> = {
+  English:name=>`Hello. I’m an AI calling assistant following up about ${name}. Is now a good time?`,
+  Hindi:name=>`नमस्ते। मैं एक एआई कॉल सहायक हूँ। ${name} के बारे में बात करने के लिए क्या अभी सही समय है?`,
+  Telugu:name=>`నమస్కారం. నేను ఒక ఏఐ కాల్ సహాయకుడిని. ${name} గురించి ఇప్పుడు మాట్లాడటానికి వీలవుతుందా?`,
+  Tamil:name=>`வணக்கம். நான் ஒரு செயற்கை நுண்ணறிவு அழைப்பு உதவியாளர். ${name} பற்றி இப்போது பேசலாமா?`,
+  Kannada:name=>`ನಮಸ್ಕಾರ. ನಾನು ಎಐ ಕರೆ ಸಹಾಯಕ. ${name} ಬಗ್ಗೆ ಈಗ ಮಾತನಾಡಲು ಅನುಕೂಲವೇ?`,
+  Malayalam:name=>`നമസ്കാരം. ഞാൻ ഒരു എ ഐ കോൾ സഹായിയാണ്. ${name} കുറിച്ച് ഇപ്പോൾ സംസാരിക്കാൻ സൗകര്യമാണോ?`,
+  Marathi:name=>`नमस्कार. मी एआय कॉल सहाय्यक आहे. ${name} बद्दल आत्ता बोलायला वेळ आहे का?`,
 };
 
 function record(value: unknown): Record<string, unknown> {
@@ -62,7 +72,9 @@ function parseJob(value: unknown): JobInput | null {
   if (typeof destination !== "string" || !phone.test(destination) || typeof contactName !== "string" || !contactName.trim() || contactName.length > 160 ||
       typeof agentId !== "string" || !uuid.test(agentId) || !languages.includes(language as Language) || typeof brief !== "string" || !brief.trim() || brief.length > 8000 ||
       (callerId!==undefined && (typeof callerId!=="string" || !phone.test(callerId)))) return null;
-  return {phone:destination, contactName:contactName.trim(), agentId, language:language as Language, brief:brief.trim(), callerId};
+  const property=data.property===undefined ? undefined : readPropertyProject(data.property);
+  if (property===null) return null;
+  return {phone:destination, contactName:contactName.trim(), agentId, language:language as Language, brief:brief.trim(), callerId, property};
 }
 class RequestError extends Error {
   constructor(readonly status: number, message: string, readonly reason?:string) { super(message); }
@@ -179,10 +191,11 @@ export function createGateway(config: Config, speech: SpeechProvider, carrierFet
     const job=getJob(id);
     if (!job) throw new RequestError(404,"Call not found.");
     if (job.status!=="completed") throw new RequestError(409,"Wait for the call to complete before generating notes.");
+    const hasProperty=Boolean((JSON.parse(job.input) as JobInput).property);
     const cached=db.prepare("SELECT review FROM call_reviews WHERE job_id=?").get(id)?.review;
     if (typeof cached==="string") {
       const review=readCallReview(JSON.parse(cached));
-      if (review) return review;
+      if (review && (!hasProperty || review.property)) return review;
     }
     const turns=JSON.parse(job.transcript) as Turn[];
     if (!turns.some(turn=>turn.speaker==="Contact")) throw new RequestError(409,"There is no caller speech to review.");
@@ -190,8 +203,8 @@ export function createGateway(config: Config, speech: SpeechProvider, carrierFet
     if (existing) return existing;
     const write=(async()=>{
       try {
-        const review=readCallReview(await speech.review?.(turns));
-        if (!review) throw new Error();
+        const review=readCallReview(await speech.review?.(turns,hasProperty ? {property:true} : undefined));
+        if (!review || (hasProperty && !review.property)) throw new Error();
         db.prepare("INSERT OR REPLACE INTO call_reviews(job_id,review) VALUES (?,?)").run(id,JSON.stringify(review));
         return review;
       } catch {throw new RequestError(503,"Call notes could not be generated. Try again shortly.");}
@@ -243,13 +256,13 @@ export function createGateway(config: Config, speech: SpeechProvider, carrierFet
         const numbers=await callerIds();
         return respond(res,200,{callerIds:numbers,defaultCallerId:numbers.includes(config.from) ? config.from : undefined});
       }
-      if (req.method === "POST" && url.pathname === "/jobs") {
+      if (req.method === "POST" && (url.pathname === "/jobs" || url.pathname === "/jobs/property")) {
         const key = req.headers["idempotency-key"];
         if (typeof key !== "string" || !uuid.test(key)) throw new RequestError(400,"A UUID Idempotency-Key is required.");
         let data: unknown;
         try {data=JSON.parse(await requestBody(req));} catch(error) {if(error instanceof RequestError) throw error; throw new RequestError(400,"Invalid JSON.");}
         const input = parseJob(data);
-        if (!input) throw new RequestError(422,"Invalid destination, contact, agent, language or brief.");
+        if (!input || Boolean(input.property)!==(url.pathname==="/jobs/property")) throw new RequestError(422,"Invalid destination, contact, agent, language, brief or project.");
         return respond(res,202,{id:await createJob(key.toLowerCase(),input)});
       }
       const reviewRoute=/^\/jobs\/([^/]+)\/review$/.exec(url.pathname);
@@ -337,6 +350,7 @@ export function createGateway(config: Config, speech: SpeechProvider, carrierFet
 
 function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, append: (turn:Turn)=>void, fail:()=>void) {
   const input = JSON.parse(job.input) as JobInput;
+  const context=input.property ? {property:input.property,recipientName:input.contactName} : undefined;
   let recognizer: ReturnType<SpeechProvider["openRecognition"]> | undefined;
   let streamId = "";
   let generation: AbortController | undefined;
@@ -374,7 +388,7 @@ function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, append: (t
     const {signal} = controller;
     const timeout=setTimeout(() => {if (generation===controller) end(true);},150_000);
     try {
-      const text=initial || await speech.reply({language:input.language,brief:input.brief,history:turns.map(t=>({role:t.speaker==="Agent" ? "assistant" : "user",content:t.text}))},signal);
+      const text=initial || await speech.reply({language:input.language,brief:input.brief,history:turns.map(t=>({role:t.speaker==="Agent" ? "assistant" : "user",content:t.text})),context},signal);
       if (!text.trim() || text.length>8000) throw Error("Invalid speech response");
       let sent=0;
       let audioStart=0;
@@ -420,7 +434,7 @@ function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, append: (t
           },
           onError:() => end(true),
         });
-        void speak(greetings[input.language]);
+        void speak(context ? propertyGreetings[input.language](context.property.name.replace(/\s+/g," ")) : greetings[input.language]);
       } else if (event.event==="media") {
         if (!recognizer || (event.streamId && event.streamId!==streamId)) throw Error("Unexpected media");
         const media=record(event.media);

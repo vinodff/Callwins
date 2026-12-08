@@ -1,5 +1,7 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { ApiError, field, phoneNumber, record } from "../lib/domain";
+import { recordPropertyFollowUp } from "../lib/property";
+import { readPropertyProject } from "../lib/property-data";
 import { queueCarrierCall } from "../lib/telephony-gateway";
 import { carrierStatuses, type CarrierStatus, type LiveCall, type LiveCallView, type LiveCarrierCharge, type Profile, type Workspace } from "../lib/types";
 import { readCarrierCharge } from "./carrier-charge";
@@ -129,14 +131,16 @@ export async function submitLiveCall(user:LiveOperator, input:Record<string,unkn
     const agent=state.agents.find(a=>a.id===agentId);
     if (!agent) throw new ApiError("Voice agent not found.",404);
     if (jobs.some(c=>c.phone===phone && !terminal(c.status))) throw new ApiError("A live request already exists for this number. Open it in Conversations.",409);
-    jobs.unshift({id,agentId:agent.id,agentName:agent.name,language:agent.language,brief:agent.brief,name:name!,phone:phone!,callerId,
+    const property=agent.property===undefined ? undefined : readPropertyProject(agent.property);
+    if (property===null) throw new ApiError("Update the agent's project details before calling.");
+    jobs.unshift({id,agentId:agent.id,agentName:agent.name,language:agent.language,brief:agent.brief,name:name!,phone:phone!,callerId,property,
       createdAt:new Date().toISOString(),status:"submitting",duration:0,transcript:[],dispatchLeaseUntil:Date.now()+20000,dispatchAttempt:attempt});
   });
   const call=findCall(reserved,id);
   if (call.dispatchAttempt!==attempt || call.gatewayId) return call;
   let receiptId:string;
   try {
-    const result=await queueCarrierCall({requestId:gatewayKey(user.id,call.id),agentId:call.agentId,language:call.language,brief:call.brief,contactName:call.name,phone:call.phone,callerId:call.callerId},send);
+    const result=await queueCarrierCall({requestId:gatewayKey(user.id,call.id),agentId:call.agentId,language:call.language,brief:call.brief,contactName:call.name,phone:call.phone,callerId:call.callerId,property:call.property},send);
     if (!jobIdPattern.test(result.id)) throw new ApiError("The carrier returned an invalid job ID.",502);
     receiptId=result.id;
   } catch (error) {
@@ -171,6 +175,12 @@ function parseReport(input:unknown,expected:string) {
   return {status, duration:conversationDuration(status,Math.round(r.duration)), transcript, summary:typeof r.summary==="string" ? r.summary.slice(0,12000) : undefined,
     carrierCharge:readCarrierCharge(r.carrierCharge)};
 }
+
+function isReviewable(call:LiveCall) {
+  return call.status==="completed" && Array.isArray(call.transcript) &&
+    call.transcript.some(turn=>turn?.speaker==="Contact" && typeof turn.text==="string" && turn.text.trim());
+}
+
 export async function refreshLiveCall(user:LiveOperator, input:Record<string,unknown>, read:()=>Promise<Workspace>, update:WorkspaceChange, send:typeof fetch=fetch) {
   requireOperator(user);
   const id=readId(input.id);
@@ -204,19 +214,27 @@ export async function refreshLiveCall(user:LiveOperator, input:Record<string,unk
     if (report.transcript.length>=row.transcript.length) row.transcript=report.transcript;
     if (report.summary!==undefined) row.summary=report.summary;
   });
-  return findCall(state,id);
+  const current=findCall(state,id);
+  if (current.property && !current.review?.property && !isReviewable(saved) && isReviewable(current)) {
+    // Save carrier status before asking for notes so an unavailable review never hides the transcript.
+    try {return await reviewLiveCall(user,{id},read,update,send);}
+    catch (error) {
+      if (!(error instanceof ApiError)) throw error;
+    }
+  }
+  return current;
 }
 
 export async function reviewLiveCall(user:LiveOperator, input:Record<string,unknown>, read:()=>Promise<Workspace>, update:WorkspaceChange, send:typeof fetch=fetch) {
   requireOperator(user);
   const id=readId(input.id);
   const saved=findCall(await read(),id);
-  if (saved.status!=="completed" || !Array.isArray(saved.transcript) ||
-      !saved.transcript.some(turn=>turn?.speaker==="Contact" && typeof turn.text==="string" && turn.text.trim())) {
+  if (!isReviewable(saved)) {
     throw new ApiError("A completed call with a caller transcript is needed before AI review.",409);
   }
   const {url,gatewayId,proof,nextProof}=verifiedReceipt(user.id,saved);
   let review=readCallReview(saved.review);
+  if (saved.property && !review?.property) review=null;
   if (review && proof===nextProof) return saved;
   if (!review) {
     url.pathname+="/review";
@@ -229,7 +247,7 @@ export async function reviewLiveCall(user:LiveOperator, input:Record<string,unkn
     if (!response.ok) throw new ApiError("AI call review is temporarily unavailable. Try again in a moment.",503);
     const result=await response.json().catch(()=>null) as {review?:unknown} | null;
     review=readCallReview(result?.review);
-    if (!review) throw new ApiError("The gateway returned an invalid call review.",502);
+    if (!review || (saved.property && !review.property)) throw new ApiError("The gateway returned an invalid call review.",502);
   }
   const verifiedReview=review;
   const state=await update(current=>{
@@ -237,10 +255,12 @@ export async function reviewLiveCall(user:LiveOperator, input:Record<string,unkn
     if (row.gatewayId!==gatewayId || (row.gatewayProof!==proof && row.gatewayProof!==nextProof) || row.status!=="completed") {
       throw new ApiError("The call record changed. Refresh it and try again.",409);
     }
-    const existing=readCallReview(row.review);
+    let existing=readCallReview(row.review);
+    if (row.property && !existing?.property) existing=null;
     if (existing && row.gatewayProof===nextProof) return false;
     row.gatewayProof=nextProof;
     row.review=existing ?? verifiedReview;
+    recordPropertyFollowUp(current,row);
   });
   return findCall(state,id);
 }

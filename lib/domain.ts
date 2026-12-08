@@ -1,6 +1,8 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { canonicalPhone } from "./phone";
-import { languages, outcomes, type Agent, type Campaign, type Contact, type Direction, type Outcome, type Profile, type Workspace } from "./types";
+import { languages, outcomes, propertyFollowUpStatuses, type Agent, type Campaign, type Contact, type Direction, type Outcome, type Profile, type Workspace } from "./types";
+import { contactHasOptedOut, recordPracticePropertyFollowUp, recordPropertyEnquiry } from "./property";
+import { readPropertyProject } from "./property-data";
 import { simulatedProvider } from "./simulation";
 
 export class ApiError extends Error {
@@ -66,7 +68,9 @@ function placeCall(state: Workspace, agent: Agent, contact: Contact, direction: 
   const history = state.calls.filter(call => call.contactId === contact.id && call.agentId === agent.id);
   const context:Record<string,string> = {...(variables ?? contact.variables),name:contact.name,phone:contact.phone,lead_name:contact.name};
   const brief = agent.brief.replace(/\{([a-zA-Z][a-zA-Z0-9_]{0,39})\}/g,(token,key:string)=>Object.hasOwn(context,key) ? context[key] : token).slice(0,8000);
-  state.calls.unshift(simulatedProvider.simulate({ agent:{...agent,brief}, contact, direction, source, scenario, attempt:history.length, previous:history[0], signingSecret:state.leadSecret, campaignId }));
+  const call=simulatedProvider.simulate({ agent:{...agent,brief}, contact, direction, source, scenario, attempt:history.length, previous:history[0], signingSecret:state.leadSecret, campaignId });
+  state.calls.unshift(call);
+  recordPracticePropertyFollowUp(state,call);
 }
 export function intake(state: Workspace, agentId: string, data: Record<string,unknown>, key?: string) {
   const variables=customFields(data.variables);
@@ -86,6 +90,34 @@ export function intake(state: Workspace, agentId: string, data: Record<string,un
   state.calls[0].intakeFingerprint = fingerprint;
   if (variables.source) state.calls[0].leadSource=variables.source;
   return state.calls[0];
+}
+
+export function intakePropertyEnquiry(state:Workspace,agentId:string,data:Record<string,unknown>,key:string|undefined) {
+  if (!key) throw new ApiError("Send an Idempotency-Key to protect this enquiry from repeats.");
+  if (data.permissionToCall!==true) throw new ApiError("The prospect must agree to a callback before you submit their enquiry.");
+  const name=field(data.name,"Contact name",100);
+  const phone=phoneNumber(data.phone);
+  const fit={budget:field(data.budget ?? "","Budget",120,0) || undefined,
+    preferredArea:field(data.preferredArea ?? "","Preferred area",120,0) || undefined,
+    timeline:field(data.timeline ?? "","Timeline",120,0) || undefined};
+  const source=field(data.source ?? "Website form","Lead source",100);
+  const fingerprint=createHash("sha256").update(JSON.stringify([name,phone,fit,source])).digest("hex");
+  const receipts=state.propertyIntakeReceipts ??= [];
+  const replay=receipts.find(row=>row.agentId===agentId && row.key===key);
+  if (replay) {
+    if (replay.fingerprint!==fingerprint) throw new ApiError("This idempotency key was used with different enquiry data.",409);
+    return {id:replay.followUpId,created:false};
+  }
+  const agent=findItem(state.agents,agentId,"Voice agent");
+  if (!agent.property) throw new ApiError("Choose an agent configured for property enquiries.",409);
+  if (contactHasOptedOut(state,phone)) {
+    throw new ApiError("This contact is on your do-not-call list.",409);
+  }
+  contactFor(state,name,phone);
+  const followUp=recordPropertyEnquiry(state,{agentId,projectName:agent.property.name,projectLocation:agent.property.location,
+    contactName:name,phone,createdAt:new Date().toISOString(),notes:`Enquiry received from ${source}. The prospect requested a callback.`,details:fit});
+  receipts.push({agentId,key,fingerprint,followUpId:followUp.id});
+  return {id:followUp.id,created:true};
 }
 function settings(campaign: Campaign, data: Record<string, unknown>) {
   if (data.channels !== undefined) campaign.channels = integer(data.channels, "Channels", 1, 25);
@@ -217,6 +249,64 @@ function updateCampaign(state: Workspace, type: string, data: Record<string, unk
   if (queue.length || remaining.length) campaign.retrySchedule=remaining;
   if (!campaign.pending.length && !remaining.length) campaign.status = "completed";
 }
+const visitDuration=30*60_000;
+
+function futureSchedule(value:unknown,label:string) {
+  const time=field(value,label,35);
+  const timestamp=Date.parse(time);
+  if (!Number.isFinite(timestamp) || new Date(timestamp).toISOString()!==time || timestamp<=Date.now()) {
+    throw new ApiError(`Choose a future ${label.toLowerCase()}.`);
+  }
+  return time;
+}
+
+function addVisitSlot(state:Workspace,data:Record<string,unknown>) {
+  const agent=findItem(state.agents,data.agentId,"Voice agent");
+  if (!agent.property) throw new ApiError("Set up a property agent before adding visit slots.",409);
+  const startsAt=futureSchedule(data.startsAt,"Visit time");
+  const slots=state.propertyVisitSlots ??= [];
+  if (slots.some(slot=>slot.agentId===agent.id && Math.abs(Date.parse(slot.startsAt)-Date.parse(startsAt))<visitDuration)) {
+    throw new ApiError("This time overlaps another 30-minute visit slot for the agent.",409);
+  }
+  slots.push({id:randomUUID(),agentId:agent.id,projectName:agent.property.name,projectLocation:agent.property.location,startsAt});
+}
+
+function removeVisitSlot(state:Workspace,id:unknown) {
+  const slot=findItem(state.propertyVisitSlots ?? [],id,"Visit slot");
+  if (state.propertyFollowUps?.some(row=>row.source!=="practice" && row.visitSlotId===slot.id && row.status==="booked")) {
+    throw new ApiError("Move or close the live booking before removing its slot.",409);
+  }
+  state.propertyVisitSlots=state.propertyVisitSlots?.filter(row=>row.id!==slot.id);
+}
+
+function updatePropertyFollowUp(state:Workspace,data:Record<string,unknown>) {
+  const all=state.propertyFollowUps ?? [];
+  const followUp=findItem(all,data.id,"Follow-up");
+  const status=choice(data.status,propertyFollowUpStatuses,"follow-up status");
+  const optedOut=followUp.details?.optOut || (followUp.source!=="practice" && contactHasOptedOut(state,followUp.phone));
+  if (optedOut && status!=="closed" && status!=="attended") throw new ApiError("The caller asked to stop. Close the follow-up to release the booking.",409);
+  if (status==="booked") {
+    const slot=findItem(state.propertyVisitSlots ?? [],data.visitSlotId,"Visit slot");
+    const sameProject=(!slot.projectName || slot.projectName===followUp.projectName) && (!slot.projectLocation || slot.projectLocation===followUp.projectLocation);
+    if (slot.agentId!==followUp.agentId || !sameProject || Date.parse(slot.startsAt)<=Date.now() || all.some(row=>row.id!==followUp.id &&
+      (row.source==="practice")===(followUp.source==="practice") && row.visitSlotId===slot.id && (row.status==="booked" || row.status==="attended"))) {
+      throw new ApiError("That slot is no longer available for this follow-up. Choose another time.",409);
+    }
+    followUp.visitSlotId=slot.id;
+    followUp.visitAt=slot.startsAt;
+  } else if (status==="attended") {
+    if (!followUp.visitAt || !["booked","attended"].includes(followUp.status)) throw new ApiError("Book a visit before marking it attended.",409);
+    if (followUp.source!=="practice" && Date.parse(followUp.visitAt)>Date.now()) throw new ApiError("Mark the visit attended after its scheduled time.",409);
+  } else {
+    if (status==="callback") followUp.callbackAt=futureSchedule(data.callbackAt,"Callback time");
+    delete followUp.visitAt;
+    delete followUp.visitSlotId;
+  }
+  if (status!=="callback") delete followUp.callbackAt;
+  followUp.status=status;
+  followUp.updatedAt=new Date().toISOString();
+}
+
 /** Mutates a private copy. The repository commits it atomically only after this returns. */
 export function mutate(state: Workspace, raw: unknown) {
   const data = record(raw);
@@ -224,8 +314,13 @@ export function mutate(state: Workspace, raw: unknown) {
   if (type === "agent.save") {
     const existing = data.id !== undefined ? findItem(state.agents, data.id, "Agent") : undefined;
     const fields = { name: field(data.name, "Agent name", 80), language: choice(data.language, languages, "language"), voice: field(data.voice, "Voice", 80), brief: field(data.brief, "Call brief", 4000) };
-    if (existing) Object.assign(existing, fields);
-    else state.agents.unshift({ id: randomUUID(), createdAt: new Date().toISOString(), ...fields });
+    const property=data.property===undefined || data.property===null ? data.property : readPropertyProject(data.property);
+    if (data.property!=null && !property) throw new ApiError("Enter a project name and location, and keep approved facts within the field limits.");
+    if (existing) {
+      Object.assign(existing,fields);
+      if (property) existing.property=property;
+      else if (data.property===null) delete existing.property;
+    } else state.agents.unshift({id:randomUUID(),createdAt:new Date().toISOString(),...fields,...(property ? {property} : {})});
   } else if (type === "agent.delete") {
     const agent = findItem(state.agents, data.id, "Agent");
     if (state.campaigns.some(c => c.agentId === agent.id)) throw new ApiError("This agent is used by a saved campaign.", 409);
@@ -244,7 +339,10 @@ export function mutate(state: Workspace, raw: unknown) {
     const direction = choice(data.direction, ["inbound", "outbound"] as const, "direction");
     const scenario = data.scenario === undefined ? undefined : choice(data.scenario, outcomes, "outcome");
     placeCall(state, agent, contactFor(state, data.name, data.phone), direction, "test", scenario);
-  } else if (type === "integration.rotate") state.leadSecret = newSecret();
+  } else if (type === "visit.slot.add") addVisitSlot(state,data);
+  else if (type === "visit.slot.remove") removeVisitSlot(state,data.id);
+  else if (type === "followup.update") updatePropertyFollowUp(state,data);
+  else if (type === "integration.rotate") state.leadSecret = newSecret();
   else if (type === "profile.save") state.profile.name = field(data.name, "Display name", 100);
   else throw new ApiError("Unknown workspace action.");
 }
