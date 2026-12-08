@@ -4,7 +4,14 @@ import type { Profile, Workspace } from "./types";
 
 const url = () => (process.env.SUPABASE_URL || "").replace(/\/$/, "");
 const publicKey = () => process.env.SUPABASE_PUBLISHABLE_KEY || process.env.SUPABASE_ANON_KEY || "";
-const adminKey = () => process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+function adminKey(): string {
+  const key=process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (key) return key;
+  try {
+    const defaultKey:unknown=JSON.parse(process.env.SUPABASE_SECRET_KEYS || "{}").default;
+    return typeof defaultKey==="string" ? defaultKey : "";
+  } catch { return ""; }
+}
 export function remoteMode() {
   if (url() && publicKey()) return true;
   if (url() || publicKey() || adminKey()) throw new ApiError("Supabase configuration is incomplete.", 503);

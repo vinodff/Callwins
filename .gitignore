@@ -2,6 +2,7 @@ node_modules/
 .next/
 .next-test/
 /supabase/.temp/
+/supabase/functions/shop-incoming/inbound.generated.js
 .taalpost/
 .env*
 !.env.example

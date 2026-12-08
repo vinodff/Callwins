@@ -1,0 +1,3 @@
+[functions.shop-incoming]
+# The carrier authenticates its callbacks with Vobiz signatures.
+verify_jwt = false

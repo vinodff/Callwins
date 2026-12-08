@@ -11,23 +11,25 @@ type Store = {
     ownerId: string; destination: string; callId: string; caller?: string; need?: string; callbackRequested?: boolean;
   }): Promise<Pick<ShopRequest, "permissionToCall">>;
 };
-type Config = { origin: string; token: string };
+type Config = { origin: string; token: string; path?: string };
 type GatherStep = "need" | "callback";
 const prefix = "/api/inbound/";
 const maxFormBytes = 32_768;
 
-function configuration(): Config | null {
+export function inboundVoiceConfig(callbackBase = process.env.CALLSWINS_INBOUND_CALLBACK_BASE): Config | null {
   const token = process.env.VOBIZ_AUTH_TOKEN?.trim();
   try {
-    const origin = new URL(process.env.TAALPOST_PUBLIC_ORIGIN || "");
+    const origin = new URL(callbackBase || process.env.TAALPOST_PUBLIC_ORIGIN || "");
     if (!token || origin.protocol !== "https:" || origin.username || origin.password
-      || origin.pathname !== "/" || origin.search || origin.hash) return null;
-    return { origin: origin.origin, token };
+      || origin.search || origin.hash) return null;
+    if (!callbackBase && origin.pathname !== "/") return null;
+    if (callbackBase && !/^\/(?:[\w.-]+\/)*[\w.-]+\/?$/.test(origin.pathname)) return null;
+    return { origin: origin.origin, token, path: callbackBase ? origin.pathname.replace(/\/?$/, "/") : prefix };
   } catch { return null; }
 }
 
 export function inboundVoiceConfigured() {
-  return configuration() !== null;
+  return inboundVoiceConfig() !== null;
 }
 
 class InputError extends Error {
@@ -128,11 +130,12 @@ function isStep(parts: string[]) {
   return parts.length === 2 && (parts[0] === "need" || parts[0] === "callback") && /^[\w-]{43}\.[\w-]{43}$/.test(parts[1]);
 }
 
-export async function handleInboundVoice(req: Request, parts: string[], store: Store, config = configuration()): Promise<Response> {
+export async function handleInboundVoice(req: Request, parts: string[], store: Store, config = inboundVoiceConfig()): Promise<Response> {
   if (!isStep(parts)) return xml("", 404);
   if (!config) return xml("", 503);
   if (req.method !== "POST") return xml("", 405);
-  const base = config.origin + prefix + parts.join("/");
+  const callbackBase = config.origin + (config.path ?? prefix);
+  const base = callbackBase + parts.join("/");
   try {
     const fields = await readFields(req);
     if (!verify(req, fields, base, config.token)) return xml("", 403);
@@ -164,7 +167,7 @@ export async function handleInboundVoice(req: Request, parts: string[], store: S
         caller = null;
       }
     }
-    const urlFor = (next: GatherStep) => config.origin + prefix + next + "/" + flowTag(config, next, shop, callId, caller);
+    const urlFor = (next: GatherStep) => callbackBase + next + "/" + flowTag(config, next, shop, callId, caller);
     const goodbye = end("Thank you for calling. Goodbye.");
     const afterMessage = caller ? consentPrompt(urlFor("callback"), caller) : goodbye;
     if (step === "answer") {
