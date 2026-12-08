@@ -37,6 +37,13 @@ export function remoteAdminRequest(path: string, method: string, data?: unknown)
   const {key, access} = adminCredentials();
   return request(path, method, access, data, undefined, key);
 }
+export async function remoteOwnerEmail(owner: string): Promise<string | null> {
+  const response = await remoteAdminRequest("/auth/v1/admin/users/" + encodeURIComponent(owner), "GET");
+  if (response.status === 404) return null;
+  if (!response.ok) throw new ApiError("Could not verify the shop owner’s email address.", 503);
+  const user: RemoteUser = await response.json();
+  return user.id === owner && confirmedAccount(user) ? user.email!.toLowerCase() : null;
+}
 export async function remoteSign(action: "login" | "signup" | "demo", email: string, password: string, name: string): Promise<UserSession> {
   const res = action === "login" ? await request("/auth/v1/token?grant_type=password", "POST", undefined, {email,password}) :
     await request("/auth/v1/signup", "POST", undefined, action === "demo" ? {data:{name:"Demo workspace"}} : {email,password,data:{name}});

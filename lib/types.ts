@@ -13,9 +13,14 @@ export interface ShopProfile {
   hours:string; address:string; services:string; priceNotes:string;
 }
 export type ShopRequestStatus="open"|"done"|"opted-out";
+export const missedCallerName="Missed caller";
+export const missedCallNoMessage="The caller did not leave a message.";
 export interface ShopRequest {
-  id:string; name:string; phone?:string; request:string; source:"manual"|"practice"; createdAt:string;
+  id:string; name:string; phone?:string; request:string; source:"manual"|"practice"|"missed-call"; createdAt:string;
   dueAt?:string; status:ShopRequestStatus; permissionToCall:boolean; permissionToMessage:boolean; completedAt?:string;
+  incomingDestination?:string; ownerAlertAt?:string; alertReadAt?:string;
+  inboundNeedCaptured?:true; inboundCallbackRecorded?:true; inboundVersion?:number;
+  emailNotice?:{proof:string; acceptedAt?:string; attempts?:number; nextAttemptAt?:string};
 }
 export interface PropertyProject { name:string; location:string; priceGuide:string; details:string; visitNotes:string }
 export interface PropertyLeadDetails { budget?:string; preferredArea?:string; timeline?:string; preferredVisit?:string; callbackTime?:string; optOut?:boolean; needsHuman?:boolean }
@@ -97,6 +102,8 @@ export interface Workspace {
   propertyIntakeReceipts?: PropertyIntakeReceipt[];
   shop?:ShopProfile;
   shopRequests?:ShopRequest[];
+  shopEmailAlertsSince?:string;
+  shopEmailAlertBinding?:string;
 }
 export interface ContactInput { name: string; phone: string; variables?:Record<string,string> }
 export type Command =
@@ -113,6 +120,7 @@ export type Command =
   | { type: "shop.save"; shop:ShopProfile }
   | { type: "shop.practice"; scenario:ShopScenario }
   | { type: "shop.request.add"; name:string; phone:string; request:string; dueAt?:string; permissionToCall:boolean; permissionToMessage:boolean }
-  | { type: "shop.request.update"; id:string; status:ShopRequestStatus; dueAt?:string }
+  | { type: "shop.request.update"; id:string; status:ShopRequestStatus; dueAt?:string; version?:number }
+  | { type: "shop.alert.read"; id:string; version?:number }
   | { type: "profile.save"; name: string }
   | { type: "integration.rotate" };

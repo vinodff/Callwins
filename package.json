@@ -9,6 +9,7 @@
     "start": "next start --hostname 127.0.0.1",
     "gateway": "node --env-file-if-exists=.env.local --import tsx lib-live/gateway.ts",
     "worker": "tsx lib-extra/campaign-worker.ts",
+    "worker:missed-calls": "node --env-file-if-exists=.env.local --import tsx lib-extra/missed-call-alert-worker.ts",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test tests/backend*.test.ts",
     "test:e2e": "playwright test"

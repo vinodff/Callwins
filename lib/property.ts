@@ -68,5 +68,5 @@ export function contactHasOptedOut(state:Workspace,phone:string) {
   const contact=state.contacts.find(row=>row.phone===phone);
   if (contact) return contact.dnd;
   return state.propertyFollowUps?.some(row=>row.source!=="practice" && row.phone===phone && row.details?.optOut)===true ||
-    state.shopRequests?.some(row=>row.source==="manual" && row.phone===phone && row.status==="opted-out")===true;
+    state.shopRequests?.some(row=>row.source!=="practice" && row.phone===phone && row.status==="opted-out")===true;
 }

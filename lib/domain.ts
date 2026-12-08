@@ -335,7 +335,7 @@ export function prepareShopContact(state:Workspace,id:unknown,channel:unknown) {
   if (channel!=="call" && channel!=="whatsapp") throw new ApiError("Choose a contact method.");
   const row=findItem(state.shopRequests ?? [],field(id,"Customer request",100),"Customer request");
   const phone=row.phone && canonicalPhone(row.phone);
-  if (!state.shop || row.source!=="manual" || row.status!=="open" || !phone || contactHasOptedOut(state,phone) ||
+  if (!state.shop || row.source==="practice" || row.status!=="open" || !phone || contactHasOptedOut(state,phone) ||
       !(channel==="call" ? row.permissionToCall : row.permissionToMessage)) {
     throw new ApiError("Contact permission is unavailable for this request. Refresh the request before trying again.",409);
   }
@@ -357,28 +357,41 @@ function updateShop(state:Workspace,action:string,data:Record<string,unknown>) {
     return addShopRequest(state,{name:field(data.name,"Customer name",100),phone,request:field(data.request,"Customer request",400),source:"manual",
       dueAt:shopRequestTime(data.dueAt),permissionToCall:data.permissionToCall===true,permissionToMessage:data.permissionToMessage===true});
   }
-  if (action!=="shop.request.update") throw new ApiError("Unknown shop action.");
+  if (action!=="shop.request.update" && action!=="shop.alert.read") throw new ApiError("Unknown shop action.");
   const requests=state.shopRequests ?? [];
   const row=findItem(requests,data.id,"Customer request");
+  if (row.source==="missed-call" && (action==="shop.alert.read" || data.status==="done") && data.version!==row.inboundVersion) {
+    throw new ApiError("This caller added information. Review the updated request before marking it handled.",409);
+  }
+  if (action==="shop.alert.read") {
+    if (row.source!=="missed-call" || !row.ownerAlertAt) throw new ApiError("There is no missed-call alert for this request.",409);
+    if (row.alertReadAt) return false;
+    row.alertReadAt=new Date().toISOString();
+    return;
+  }
   const status=choice(data.status,["open","done","opted-out"] as const,"request status");
   if (row.status==="opted-out" && status!=="opted-out") throw new ApiError("This customer asked you to stop contacting them.",409);
   if (status==="open" && row.phone && contactHasOptedOut(state,row.phone)) throw new ApiError("This customer asked you to stop contacting them.",409);
   if (status==="opted-out") {
-    if (row.source!=="manual" || !row.phone) throw new ApiError("Practice requests have no customer phone number.",409);
+    if (row.source==="practice" || !row.phone) throw new ApiError("This request has no customer phone number.",409);
     const contact=state.contacts.find(contact=>contact.phone===row.phone);
     if (contact) contact.dnd=true;
     else if (state.contacts.length<5000) contactFor(state,row.name,row.phone).dnd=true;
     for (const request of requests) {
-      if (request.phone!==row.phone || request.source!=="manual") continue;
+      if (request.phone!==row.phone || request.source==="practice") continue;
       request.permissionToCall=false;
       request.permissionToMessage=false;
       if (request.status!=="done" || request===row) request.status="opted-out";
+      if (request.ownerAlertAt) request.alertReadAt ??= new Date().toISOString();
     }
     return;
   }
   if (status==="open" && data.dueAt!==undefined) row.dueAt=shopRequestTime(data.dueAt);
   if (status==="open") delete row.completedAt;
-  else row.completedAt ??= new Date().toISOString();
+  else {
+    row.completedAt ??= new Date().toISOString();
+    if (row.ownerAlertAt) row.alertReadAt ??= row.completedAt;
+  }
   row.status=status;
 }
 

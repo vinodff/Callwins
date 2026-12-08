@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Activity, AudioLines, BookUser, CalendarClock, Check, ChevronRight, CircleAlert, CreditCard, LayoutDashboard, LogOut, Menu, MessagesSquare, Plug, Radio, Settings2, Store, X, Zap } from "lucide-react";
+import { Activity, AudioLines, Bell, BookUser, CalendarClock, Check, ChevronRight, CircleAlert, CreditCard, LayoutDashboard, LogOut, Menu, MessagesSquare, Plug, Radio, Settings2, Store, X, Zap } from "lucide-react";
 import type { Command, Workspace } from "../../lib/types";
 import { Agents } from "./Agents";
 import { Campaigns } from "./Campaigns";
@@ -21,6 +21,7 @@ import { Brand } from "./Brand";
 import type { LiveAccess } from "./LiveCalls";
 import { sectionHref, type Section } from "./navigation";
 import { Feedback } from "./ui";
+import shopStyles from "./Shop.module.css";
 
 const noLiveAccess:LiveAccess = {enabled:false,canManageRecipients:false,numbers:[]};
 type LiveCheck = {state:"loading" | "failed"} | {state:"ready";access:LiveAccess};
@@ -96,13 +97,25 @@ export function WorkspaceApp({ section, campaignWorker }: { section: Section; ca
     }
   }, [routeToLogin]);
   const liveTasks=section==="follow-ups" || section==="shop" ? section : "";
+  const hasShop=!!data?.shop;
   useEffect(() => { void load(); }, [load,liveTasks]);
   useEffect(()=>{
-    if (section!=="shop") return;
-    const refresh=()=>{if (!document.hidden) void load();};
+    if (!hasShop && section!=="shop") return;
+    let pending=false;
+    const refresh=async ()=>{
+      if (document.hidden || pending || updating.current || locked.current) return;
+      pending=true;
+      try {await load();} finally {pending=false;}
+    };
+    const timer=hasShop ? window.setInterval(refresh,30_000) : undefined;
     window.addEventListener("focus",refresh);
-    return ()=>window.removeEventListener("focus",refresh);
-  },[load,section]);
+    document.addEventListener("visibilitychange",refresh);
+    return ()=>{
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange",refresh);
+      window.removeEventListener("focus",refresh);
+    };
+  },[load,section,hasShop]);
   useEffect(() => { setDrawer(false); setNotice(""); setError(""); }, [section]);
   useEffect(() => {
     if (!drawer) return;
@@ -146,6 +159,13 @@ export function WorkspaceApp({ section, campaignWorker }: { section: Section; ca
       return true;
     } catch (e) {
       if (e instanceof RequestError && e.status === 401) routeToLogin(); else setError(messageOf(e));
+      if (e instanceof RequestError && e.status===409 && (command.type==="shop.alert.read" || command.type==="shop.request.update")) {
+        try {setData(await api<Workspace>("/api/workspace"));}
+        catch (refreshFailure) {
+          if (refreshFailure instanceof RequestError && refreshFailure.status===401) routeToLogin();
+          else setRefreshError(messageOf(refreshFailure));
+        }
+      }
       return false;
     } finally { locked.current = false; setBusy(false); }
   }
@@ -181,6 +201,7 @@ export function WorkspaceApp({ section, campaignWorker }: { section: Section; ca
     catch (e) { setError(messageOf(e)); }
   }
   const selected = nav.find(item => item.id === section)!;
+  const missedAlerts=data?.shopRequests?.filter(row=>row.source==="missed-call" && row.status==="open" && row.ownerAlertAt && !row.alertReadAt).length ?? 0;
   const props = data ? {data, mutate, busy} : null;
   return <Feedback.Provider value={error}><div className="bd-shell bd-root">
     <a className="bd-skip" href="#workspace-main">Skip to content</a>
@@ -196,9 +217,13 @@ export function WorkspaceApp({ section, campaignWorker }: { section: Section; ca
         {identity && (liveCheck.state==="failed" ? <button type="button" className="bd-textlink" onClick={retryLiveCheck}>Retry call setup</button> :
           liveCheck.state==="loading" ? <span className="bd-sim" role="status">Checking call access…</span> :
           live.canManageRecipients && !live.enabled ? <Link className="bd-sim" href="/workspace/connections#phone-numbers">Add a test number</Link> :
-          <span className="bd-sim"><span className="bd-dot" aria-hidden="true"/> {live.enabled ? "Live test setup" : "Practice mode"}</span>)}
+          <span className="bd-sim"><span className="bd-dot" aria-hidden="true"/> {live.enabled ? "Outgoing test setup" : hasShop ? "Outgoing calls in practice mode" : "Practice mode"}</span>)}
       </div>
       <div className="bd-content">
+        {section!=="shop" && missedAlerts>0 && <div className={shopStyles.alertBanner}><Bell size={20} aria-hidden="true"/>
+          <strong role="status">{missedAlerts} new missed {missedAlerts===1 ? "call" : "calls"}</strong>
+          <Link className="bd-textlink" href="/workspace/shop?view=missed-calls#missed-calls">Review missed calls</Link>
+        </div>}
         {error && <div className="bd-alert" role="alert"><CircleAlert size={16}/>{error}<button type="button" aria-label="Dismiss error" className="bd-icon" onClick={() => setError("")}><X size={15}/></button></div>}
         {refreshError && <div className="bd-alert" role="alert">{refreshError}<button type="button" className="bd-textlink" onClick={()=>void load()}>Refresh workspace</button></div>}
         {tickError && <div className="bd-alert" role="alert">{tickError}<button onClick={() => setTickError("")} className="bd-textlink">Retry processing</button></div>}

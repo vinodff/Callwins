@@ -16,7 +16,7 @@ The inventory follows Outpero's public product and pricing descriptions. Its sig
 | 10 | P1 | Workflow walkthroughs, language pages, industry templates and guides | Browser-tested navigation | Public routes |
 | 11 | P1 | Google sign-in and email password recovery | Adapter-tested | Configured Supabase and Google |
 | 12 | P1 | Hosted workspace persistence and account isolation | Verified on hosted Supabase | Supabase Auth, Data API and migrations |
-| 13 | P0 | Inbound and outbound conversations with transcripts and call history | Live outbound test pilot. Inbound simulation. | [Vobiz, Sarvam and Cartesia setup](LIVE-CALLS.md). Live inbound routing pending. |
+| 13 | P0 | Inbound and outbound conversations with transcripts and call history | Live outbound test pilot and an English incoming message-taking flow for shops. | [Carrier and phone setup](LIVE-CALLS.md). Each incoming line needs a forwarding test. |
 | 14 | P1 | Calendar, CRM, WhatsApp, transfer and signed webhook events | Simulated action previews. | Production credentials and delivery workflows pending. |
 | 15 | P0 | Test recipients, business caller IDs and channel capacity | Approved operators manage recipients and select active Vobiz caller IDs. | Vobiz manages number provisioning and calling channels. |
 | 16 | P1 | Usage and wallet | Live usage by date, status and agent. Settled Vobiz call charges show with reporting coverage. | AI provider costs and wallet payments are outside the live report. |
@@ -25,10 +25,10 @@ The inventory follows Outpero's public product and pricing descriptions. Its sig
 | 19 | P0 | Telugu property-enquiry agent and public demo | Editable project facts, guided practice, and structured notes after an approved property test syncs. | Updated calling gateway for live property tests. |
 | 20 | P0 | Property follow-up inbox and site visit schedule | Consented website enquiries, requested callbacks, 30-minute reservations, rescheduling, and attendance. Practice and real reservations are separate. | Live carrier tests still use approved numbers. Booking is inside CallsWins. |
 | 21 | P0 | My shop setup and incoming practice | Guided shop details and five practice situations in English, Hindi, and Telugu. | Runs inside CallsWins. Incoming carrier routing is separate. |
-| 22 | P0 | Shop callback requests | Manual customer requests, due and overdue times, opt-outs, and consented callbacks or WhatsApp drafts. | Owners send their own messages. Automatic missed-call capture and notifications are pending. |
+| 22 | P0 | Shop callback requests | Manual and forwarded requests, callback permission, missed-call inbox, optional owner email, due times and opt-outs. | Incoming capture needs an assigned line. Email needs an opted-in owner, configured sender and running alert worker. |
 | 23 | P0 | Live test connection check | Approved operators can check the connection. The dialer blocks new live tests when caller ID verification fails. | Live carrier credentials and reachable gateway. |
 
-All three migrations were exercised on isolated PostgreSQL 18.4 and applied to hosted Supabase. Hosted checks confirmed guest sign-in, persisted lead intake and workspace isolation. The Vobiz outbound path has completed a live test. The additional number and review workflows are exercised with provider fixtures.
+All four migrations were exercised on isolated PostgreSQL 18.4 and applied to the connected CallsWins Supabase project. A hosted access check confirmed the application server can read the new incoming-call receipt table and anonymous access is denied. Earlier hosted checks covered guest sign-in, persisted lead intake and workspace isolation. The Vobiz outbound path has completed a live test. Incoming shop calls still require a real busy-line and no-answer test on the shop’s phone.
 
 ## What to build next
 

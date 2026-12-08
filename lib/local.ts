@@ -24,6 +24,9 @@ function db() {
     CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires);
     CREATE TABLE IF NOT EXISTS workspaces (owner TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, secret_hash TEXT NOT NULL UNIQUE, data TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS login_attempts (identity TEXT PRIMARY KEY, count INTEGER NOT NULL, since INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS inbound_calls (
+      call_key TEXT PRIMARY KEY, owner TEXT REFERENCES users(id) ON DELETE SET NULL, destination TEXT NOT NULL
+    );
   `);
   instance = database;
   return database;
@@ -84,6 +87,10 @@ export function localLogout(token: string) { db().prepare("DELETE FROM sessions 
 export function hasLocalPassword(id:string) {
   return Boolean(db().prepare("SELECT 1 FROM users WHERE id=? AND hash IS NOT NULL").get(id));
 }
+export function localOwnerEmail(owner: string): string | null {
+  const row = db().prepare("SELECT email FROM users WHERE id=? AND hash IS NOT NULL").get(owner);
+  return typeof row?.email === "string" ? row.email.toLowerCase() : null;
+}
 export async function changeLocalPassword(id:string, access:string, current:string, password:string) {
   const row=db().prepare("SELECT salt,hash FROM users WHERE id=?").get(id);
   if (!row?.hash || !row.salt) throw new ApiError("This workspace has no password.",409);
@@ -117,4 +124,15 @@ export function localUpdate(id: string, transform: (workspace: Workspace) => voi
 export function localLeadOwner(secret: string) {
   const row = db().prepare("SELECT owner FROM workspaces WHERE secret_hash=?").get(digest(secret));
   return row ? String(row.owner) : null;
+}
+export function localInboundReady() {
+  db().prepare("SELECT call_key FROM inbound_calls LIMIT 0").all();
+}
+export function localInboundBinding(callKey:string, initial?:{owner:string;destination:string}) {
+  if (initial) {
+    db().prepare("INSERT INTO inbound_calls(call_key,owner,destination) VALUES(?,?,?) ON CONFLICT(call_key) DO NOTHING")
+      .run(callKey,initial.owner,initial.destination);
+  }
+  const row=db().prepare("SELECT owner,destination FROM inbound_calls WHERE call_key=?").get(callKey);
+  return row ? {owner:row.owner ? String(row.owner) : null,destination:String(row.destination)} : null;
 }

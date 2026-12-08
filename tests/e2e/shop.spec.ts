@@ -1,4 +1,6 @@
 import { expect, test } from "@playwright/test";
+import { ApiError, mutate, prepareShopContact } from "../../lib/domain";
+import { missedCallerName, type ShopRequest, type Workspace } from "../../lib/types";
 
 test("a mobile shop owner sets up a practice call and follows up only on the permitted channel",async ({page})=>{
   await page.setViewportSize({width:360,height:780});
@@ -135,4 +137,94 @@ test("a stale shop request cannot open a contact draft after another action reco
   await shortcut.click();
   await expect(page.getByText(/Contact permission could not be confirmed/)).toBeVisible();
   await expect(page.getByRole("dialog",{name:"Open WhatsApp draft"})).toHaveCount(0);
+});
+
+test("an owner connects a forwarding line and handles a new missed-call alert from another workspace page",async ({page})=>{
+  await page.setViewportSize({width:360,height:780});
+  await page.goto("/signup");
+  await page.getByRole("button",{name:"Try a demo workspace"}).click();
+  await expect(page).toHaveURL(/\/workspace/);
+  const saved=await page.request.post("/api/workspace",{data:{type:"shop.save",shop:{name:"Repair Corner",kind:"repair",language:"Telugu"}}});
+  const state=await saved.json() as Workspace;
+  const assigned="+918000000014";
+  let destination:string|null=null;
+  let configured=false;
+  let emailAlerts=false;
+  await page.route("**/api/shop/inbound-setup",route=>{
+    if (route.request().method()==="POST") emailAlerts=route.request().postDataJSON().emailAlerts;
+    return route.fulfill({json:{destination,configured,emailAvailable:true,emailAlerts}});
+  });
+  await page.route(url=>url.pathname==="/api/workspace",route=>{
+    const params=new URL(route.request().url()).searchParams;
+    if (params.has("shopContact")) return route.fulfill({json:prepareShopContact(state,params.get("shopContact"),params.get("channel"))});
+    if (route.request().method()==="POST") {
+      try {mutate(state,route.request().postDataJSON());}
+      catch (error) {
+        if (error instanceof ApiError) return route.fulfill({status:error.status,json:{error:error.message}});
+        throw error;
+      }
+    }
+    return route.fulfill({json:state});
+  });
+  await page.goto("/workspace/shop");
+  const setup=page.getByRole("region",{name:"Missed-call answering"});
+  await expect(page.getByText("Outgoing calls in practice mode",{exact:true})).toBeVisible();
+  await expect(setup).toContainText("assign an incoming number");
+  await expect(setup).not.toContainText(assigned);
+  destination=assigned;
+  await setup.getByRole("button",{name:"Refresh setup"}).click();
+  await expect(setup).toContainText("finish connecting");
+  await expect(setup).not.toContainText("From a second phone");
+  configured=true;
+  await setup.getByRole("button",{name:"Refresh setup"}).click();
+  await expect(setup).toContainText("when busy or unanswered");
+  await expect(setup).toContainText("Waiting for the first call");
+  const email=setup.getByRole("checkbox",{name:"Email me about missed calls"});
+  await email.check();
+  await expect(setup.getByText("Email preference saved.")).toBeVisible();
+  await setup.getByRole("button",{name:"Refresh setup"}).click();
+  await expect(email).toBeChecked();
+
+  await page.goto("/workspace");
+  await expect(page.getByRole("link",{name:"Review missed calls"})).toHaveCount(0);
+  const createdAt=new Date().toISOString();
+  const missed:ShopRequest={id:crypto.randomUUID(),name:missedCallerName,request:"Does the shop repair induction stoves?",phone:"+919999999970",
+    source:"missed-call",createdAt,ownerAlertAt:createdAt,inboundVersion:1,incomingDestination:assigned,status:"open",permissionToCall:true,permissionToMessage:false};
+  const hidden:ShopRequest={...missed,id:crypto.randomUUID(),phone:undefined,permissionToCall:false,request:"Please check Saturday opening hours"};
+  const silent:ShopRequest={...hidden,id:crypto.randomUUID(),createdAt:new Date(Date.now()+15_000).toISOString(),ownerAlertAt:undefined,request:"The caller did not leave a message."};
+  state.shopRequests=[silent,missed,hidden];
+  await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
+  const inboxLink=page.getByRole("link",{name:"Review missed calls"});
+  await expect(inboxLink).toBeVisible();
+  await inboxLink.click();
+  const inbox=page.getByRole("region",{name:"Customer requests"});
+  await expect(inbox.getByRole("button",{name:"Missed calls",exact:true})).toHaveAttribute("aria-pressed","true");
+  await expect(inbox.getByRole("article").first()).toContainText(missed.request);
+  await expect(setup).toContainText("A call reached this line");
+  const anonymous=inbox.getByRole("article").filter({hasText:hidden.request});
+  await expect(anonymous.getByRole("heading",{name:"Unknown caller"})).toBeVisible();
+  await expect(anonymous.getByRole("button",{name:"Call customer"})).toHaveCount(0);
+  hidden.inboundVersion=2;
+  hidden.request="Please confirm the Saturday hours for a repair pickup.";
+  await anonymous.getByRole("button",{name:"Mark as seen"}).click();
+  await expect(page.getByText("This caller added information.",{exact:false})).toBeVisible();
+  await expect(inbox.getByText(hidden.request,{exact:true})).toBeVisible();
+  const refreshedAnonymous=inbox.getByRole("article").filter({hasText:hidden.request});
+  await refreshedAnonymous.getByRole("button",{name:"Mark as seen"}).click();
+  await expect(page.getByText("1 new missed call",{exact:true})).toBeVisible();
+  const caller=inbox.getByRole("article").filter({hasText:missed.request});
+  await expect(caller).toContainText("asked for a callback");
+  await expect(caller.getByRole("button",{name:"Open WhatsApp draft"})).toHaveCount(0);
+  await caller.getByRole("button",{name:"Call customer"}).click();
+  const dial=page.getByRole("dialog",{name:"Call customer"});
+  await expect(dial.getByRole("link",{name:"Call customer"})).toHaveAttribute("href",`tel:${missed.phone}`);
+  missed.permissionToCall=false;
+  await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
+  await expect(dial).toHaveCount(0);
+  await expect(caller.getByRole("button",{name:"Call customer"})).toHaveCount(0);
+  await caller.getByRole("button",{name:"Mark done"}).click();
+  await expect(page.getByText("1 new missed call",{exact:true})).toHaveCount(0);
+  await inbox.getByRole("button",{name:"Completed",exact:true}).click();
+  await expect(caller.getByRole("button",{name:"Reopen"})).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(360);
 });

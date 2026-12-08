@@ -28,6 +28,8 @@ Set `TAALPOST_CAMPAIGN_WORKER=1` in `.env.local`, restart the app, and run `npm 
 
 ## Integration points
 
+- **Shop missed calls.** Shops keep their published number using conditional busy and no-answer forwarding. CallsWins captures an incoming message, offers a callback, and alerts the owner in the workspace and optionally by email. See [missed-call setup and the forwarding test](LIVE-CALLS.md#missed-calls-on-a-shops-existing-number).
+
 - **Lead intake.** Settings shows an agent endpoint and workspace secret. See the app's [developer guide](http://127.0.0.1:3000/docs) for the API and idempotency header. CSV imports and the intake API can pass named variables such as `area` to an agent brief using `{area}`.
 - **Public request inbox.** Contact and partner forms return receipt IDs. Operators can read the `taalpost_requests` table in SQLite or Supabase. Its Supabase permissions are server-only.
 - **Live outbound pilot.** An approved operator can place a call from an agent to an allowlisted `+91` test number using Vobiz, Sarvam and Cartesia. See [Live call setup](LIVE-CALLS.md) for the accounts, configuration and first-call checklist.

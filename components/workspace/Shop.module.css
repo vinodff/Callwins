@@ -201,6 +201,57 @@
   margin-top: 14px;
 }
 
+.alertBanner,
+.destination {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border-radius: 10px;
+  color: #372448;
+  background: #f3edf8;
+}
+
+.alertBanner {
+  flex-wrap: wrap;
+  border: 1px solid #d6c8e0;
+}
+
+:global(.bd-content) > .alertBanner {
+  margin-bottom: 16px;
+}
+
+.alertBanner :global(.bd-textlink) {
+  margin-inline-start: auto;
+  min-height: 44px;
+}
+
+.destination {
+  width: fit-content;
+}
+
+.destination span,
+.destination strong {
+  display: block;
+}
+
+.destination span {
+  margin-bottom: 2px;
+  font-size: 13px;
+}
+
+.destination strong {
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.forwardSteps {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding-inline-start: 23px;
+}
+
 @media (max-width: 550px) {
   .practiceForm {
     grid-template-columns: minmax(0,1fr);

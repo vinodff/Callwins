@@ -13,6 +13,7 @@ insert into auth.users values ('00000000-0000-0000-0000-000000000001'),('0000000
 \ir ../supabase/migrations/202612040001_workspace.sql
 \ir ../supabase/migrations/202612040002_requests.sql
 \ir ../supabase/migrations/202612040003_campaign_worker.sql
+\ir ../supabase/migrations/202612080001_inbound_calls.sql
 set role authenticated;
 set request.jwt.claim.sub='00000000-0000-0000-0000-000000000001';
 insert into public.workspaces(owner,secret_hash,data)
@@ -38,6 +39,22 @@ do $$ begin
 end $$;
 update public.workspaces set data=jsonb_set(data,'{campaigns}','[{"status":"running"}]');
 set role service_role;
+insert into public.callswins_inbound_calls(call_key,owner,destination)
+  values (repeat('a',64),'00000000-0000-0000-0000-000000000001','+12025550111');
+do $$ begin
+  if (select count(*) from public.callswins_inbound_calls) <> 1 then raise exception 'Missing carrier receipt'; end if;
+  if has_table_privilege('anon','public.callswins_inbound_calls','SELECT')
+    or has_table_privilege('authenticated','public.callswins_inbound_calls','INSERT')
+    or has_table_privilege('authenticated','public.callswins_inbound_calls','SELECT')
+    or has_table_privilege('service_role','public.callswins_inbound_calls','UPDATE') then
+    raise exception 'Carrier receipt privileges are too broad'; end if;
+  begin
+    insert into public.callswins_inbound_calls(call_key,owner,destination)
+      values (repeat('a',64),'00000000-0000-0000-0000-000000000002','+12025550112');
+    raise exception 'Carrier call was bound twice';
+  exception when unique_violation then null;
+  end;
+end $$;
 do $$ declare outcome text; counter integer; begin
   select taalpost_submit_request('00000000-0000-0000-0000-000000000001','contact','{"email":"fixture@example.invalid"}') into outcome;
   if outcome<>'saved' then raise exception 'Submission failed'; end if;

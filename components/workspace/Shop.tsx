@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Check, Clock3, MessageCircle, Phone, Plus } from "lucide-react";
+import { Bell, Check, Clock3, MessageCircle, Phone, Plus } from "lucide-react";
 import { canonicalPhone } from "../../lib/phone";
 import { buildShopPractice } from "../../lib/shop-practice";
-import { shopScenarios, type ShopProfile, type ShopRequest, type ShopScenario } from "../../lib/types";
+import { missedCallerName, missedCallNoMessage, shopScenarios, type ShopProfile, type ShopRequest, type ShopScenario } from "../../lib/types";
 import { ShopCallSetup } from "./ShopCallSetup";
 import { api } from "./http";
 import { Button, Empty, Heading, Modal, type PanelProps } from "./ui";
@@ -15,7 +15,7 @@ const locales = { English:"en-IN", Hindi:"hi-IN", Telugu:"te-IN" } as const;
 const kinds = ["retail","salon","repair","other"] as const;
 const displayLanguages = ["English","Hindi","Telugu"] as const;
 type ShopLanguage = ShopProfile["language"];
-type RequestView = "open" | "done" | "practice";
+type RequestView = "open" | "missed" | "done" | "practice";
 type ContactChannel="call"|"whatsapp";
 type PreparedContact={phone:string;shopName:string};
 
@@ -29,7 +29,10 @@ const english = {
   hoursCase:"Ask about opening hours", servicesCase:"Ask what the shop offers", unknownCase:"Ask for an unlisted price", bookingCase:"Request an appointment", humanCase:"Ask to speak to a person",
   receptionist:"Receptionist", customer:"Customer", transcript:"Sample conversation", nextStep:"What happens next",
   queue:"Customer requests", requestModes:"Customer request views", add:"Add request", open:"Needs a reply", done:"Completed", practice:"Practice",
-  queueHelp:"Save requests from your own calls or messages and follow up from one place.",
+  queueHelp:"Review messages left with your agent or add a request from a customer yourself.",
+  missed:"Missed calls",missedLabel:"Missed call",emptyMissed:"No open missed calls",emptyMissedHelp:"Messages left with your agent will appear here.",
+  newAlerts:(n:number)=> n===1 ? "1 new missed call" : `${n} new missed calls`,review:"Review missed calls",markRead:"Mark as seen",seen:"Alert marked as seen.",
+  received:"Received",unknownCaller:"Unknown caller",noMessage:"The caller didn’t leave a message.",callRequested:"The caller asked for a callback.",noNumber:"No callback number was available.",noPermission:"The caller didn’t confirm a callback.",
   emptyOpen:"No requests need a reply", emptyOpenHelp:"Add a customer request when someone needs a callback or a reply.",
   emptyDone:"No completed requests", emptyDoneHelp:"Requests you finish will appear here.",
   emptyPractice:"No saved practice requests", emptyPracticeHelp:"Try a practice call that asks for a callback, a person or an appointment.",
@@ -55,7 +58,10 @@ const copy:Record<ShopLanguage,typeof english> = {
     hoursCase:"दुकान कब खुलती है?", servicesCase:"दुकान में क्या मिलता है?", unknownCase:"ऐसी कीमत पूछें जो दर्ज नहीं है", bookingCase:"मिलने का समय माँगें", humanCase:"किसी व्यक्ति से बात करने को कहें",
     receptionist:"रिसेप्शनिस्ट", customer:"ग्राहक", transcript:"नमूना बातचीत", nextStep:"आगे क्या होगा",
     queue:"ग्राहकों के अनुरोध", requestModes:"अनुरोध की सूची चुनें", add:"अनुरोध जोड़ें", open:"जवाब देना है", done:"पूरे हुए", practice:"अभ्यास",
-    queueHelp:"अपनी कॉल या संदेशों से आए अनुरोध यहाँ लिखें और उनसे एक ही जगह पर संपर्क करें।",
+    queueHelp:"एजेंट के लिए छोड़े गए संदेश देखें या ग्राहक का अनुरोध ख़ुद जोड़ें।",
+    missed:"छूटी कॉल",missedLabel:"छूटी हुई कॉल",emptyMissed:"कोई छूटी कॉल बाकी नहीं है",emptyMissedHelp:"ग्राहक एजेंट के लिए जो संदेश छोड़ेंगे, वे यहाँ दिखेंगे।",
+    newAlerts:n=>`${n} नई छूटी कॉल`,review:"छूटी कॉल देखें",markRead:"देखा हुआ चिह्नित करें",seen:"सूचना देखी हुई चिह्नित हुई।",
+    received:"कॉल का समय",unknownCaller:"अज्ञात कॉलर",noMessage:"कॉलर ने कोई संदेश नहीं छोड़ा।",callRequested:"कॉलर ने वापस फ़ोन करने को कहा है।",noNumber:"वापस फ़ोन करने के लिए कोई नंबर नहीं मिला।",noPermission:"कॉलर ने वापस फ़ोन की पुष्टि नहीं की।",
     emptyOpen:"अभी किसी अनुरोध का जवाब बाकी नहीं है", emptyOpenHelp:"जब किसी ग्राहक को फ़ोन या जवाब चाहिए, उसका अनुरोध यहाँ जोड़ें।",
     emptyDone:"अभी कोई अनुरोध पूरा नहीं हुआ", emptyDoneHelp:"पूरे किए गए अनुरोध यहाँ दिखेंगे।",
     emptyPractice:"अभी कोई नमूना अनुरोध सहेजा नहीं गया", emptyPracticeHelp:"फ़ोन वापस करने, किसी से बात करने या मिलने का समय माँगने वाला अभ्यास देखें।",
@@ -78,7 +84,10 @@ const copy:Record<ShopLanguage,typeof english> = {
     hoursCase:"దుకాణం ఎప్పుడు తెరుస్తారు?", servicesCase:"దుకాణంలో ఏమేమి అందుబాటులో ఉన్నాయి?", unknownCase:"నమోదు చేయని ధర అడగండి", bookingCase:"అపాయింట్‌మెంట్ అడగండి", humanCase:"ఒక వ్యక్తితో మాట్లాడాలని అడగండి",
     receptionist:"రిసెప్షనిస్ట్", customer:"వినియోగదారు", transcript:"నమూనా సంభాషణ", nextStep:"తదుపరి చర్య",
     queue:"వినియోగదారుల అభ్యర్థనలు", requestModes:"అభ్యర్థనల జాబితాను ఎంచుకోండి", add:"అభ్యర్థన జోడించండి", open:"సమాధానం ఇవ్వాలి", done:"పూర్తయినవి", practice:"అభ్యాసం",
-    queueHelp:"మీ కాల్స్ లేదా సందేశాల్లో వచ్చిన అభ్యర్థనలను ఇక్కడ నమోదు చేసి, ఒకే చోట నుండి స్పందించండి.",
+    queueHelp:"ఏజెంట్‌కు ఇచ్చిన సందేశాలను చూడండి లేదా కస్టమర్ అభ్యర్థనను మీరే జోడించండి.",
+    missed:"మిస్సయిన కాల్స్",missedLabel:"మిస్సయిన కాల్",emptyMissed:"పెండింగ్‌లో మిస్సయిన కాల్స్ లేవు",emptyMissedHelp:"కస్టమర్లు ఏజెంట్‌కు చెప్పిన సందేశాలు ఇక్కడ కనిపిస్తాయి.",
+    newAlerts:n=>`${n} కొత్త మిస్సయిన కాల్స్`,review:"మిస్సయిన కాల్స్ చూడండి",markRead:"చూసినట్లు గుర్తించండి",seen:"సూచనను చూసినట్లు గుర్తించాం.",
+    received:"కాల్ వచ్చిన సమయం",unknownCaller:"తెలియని కాలర్",noMessage:"కాలర్ ఎటువంటి సందేశం ఇవ్వలేదు.",callRequested:"కస్టమర్ తిరిగి కాల్ చేయమని అడిగారు.",noNumber:"తిరిగి కాల్ చేయడానికి నంబర్ అందుబాటులో లేదు.",noPermission:"తిరిగి కాల్ చేయడానికి కాలర్ అనుమతి ఇవ్వలేదు.",
     emptyOpen:"సమాధానం ఇవ్వాల్సిన అభ్యర్థనలు లేవు", emptyOpenHelp:"వినియోగదారుకు తిరిగి కాల్ లేదా సమాధానం అవసరమైతే అభ్యర్థనను జోడించండి.",
     emptyDone:"ఇంకా పూర్తి చేసిన అభ్యర్థనలు లేవు", emptyDoneHelp:"మీరు పూర్తి చేసిన అభ్యర్థనలు ఇక్కడ కనిపిస్తాయి.",
     emptyPractice:"ఇంకా నమూనా అభ్యర్థనలు లేవు", emptyPracticeHelp:"తిరిగి కాల్, ఒక వ్యక్తితో మాట్లాడటం లేదా అపాయింట్‌మెంట్ అడిగే నమూనా కాల్ ప్రయత్నించండి.",
@@ -107,6 +116,15 @@ function requestPriority(dueAt:string|undefined,now:number) {
 function sortOpenRequests(a:ShopRequest,b:ShopRequest,now:number) {
   return requestPriority(a.dueAt,now)-requestPriority(b.dueAt,now) ||
     (a.dueAt ?? a.createdAt).localeCompare(b.dueAt ?? b.createdAt);
+}
+
+function unreadAlert(item:ShopRequest) {
+  return !!item.ownerAlertAt && !item.alertReadAt;
+}
+
+function allowedContact(item:ShopRequest,channel:ContactChannel,blocked:boolean) {
+  if (item.source==="practice" || item.status!=="open" || blocked || !item.phone || !canonicalPhone(item.phone)) return false;
+  return channel==="call" ? item.permissionToCall : item.source==="manual" && item.permissionToMessage;
 }
 
 function indiaTimeToISO(value:string) {
@@ -138,7 +156,7 @@ export function Shop({ data, mutate, busy, canManageRecipients }: PanelProps & {
   const [scheduling,setScheduling]=useState<ShopRequest>();
   const [now,setNow]=useState(Date.now);
   const [dateError,setDateError]=useState(false);
-  const [contact,setContact]=useState<(PreparedContact & {channel:ContactChannel})>();
+  const [contact,setContact]=useState<(PreparedContact & {id:string;channel:ContactChannel})>();
   const [checkingContact,setCheckingContact]=useState(false);
   const [contactError,setContactError]=useState(false);
   const contactCheck=useRef(false);
@@ -169,6 +187,19 @@ export function Shop({ data, mutate, busy, canManageRecipients }: PanelProps & {
       focusRequestsAfterStop.current=false;
     }
   },[stopping]);
+  const hasShop=!!data.shop;
+  useEffect(()=>{
+    if (!hasShop) return;
+    const openLinkedInbox=()=>{
+      if (window.location.hash!=="#missed-calls" && new URLSearchParams(window.location.search).get("view")!=="missed-calls") return;
+      setView("missed");
+      setVisible(20);
+      requestTitle.current?.focus();
+    };
+    openLinkedInbox();
+    window.addEventListener("hashchange",openLinkedInbox);
+    return ()=>window.removeEventListener("hashchange",openLinkedInbox);
+  },[hasShop]);
 
   const t=copy[language];
   const shop=data.shop;
@@ -176,12 +207,25 @@ export function Shop({ data, mutate, busy, canManageRecipients }: PanelProps & {
   const knownContacts=new Set(data.contacts.map(contact=>contact.phone));
   const doNotContact=new Set([
     ...data.contacts.filter(contact=>contact.dnd).map(contact=>contact.phone),
-    ...requests.flatMap(item=>item.status==="opted-out" && item.source==="manual" && item.phone && !knownContacts.has(item.phone) ? [item.phone] : []),
+    ...requests.flatMap(item=>item.status==="opted-out" && item.source!=="practice" && item.phone && !knownContacts.has(item.phone) ? [item.phone] : []),
     ...(data.propertyFollowUps ?? []).flatMap(item=>item.details?.optOut && item.source!=="practice" && !knownContacts.has(item.phone) ? [item.phone] : []),
   ]);
-  const openRequests=requests.filter(item=>item.source==="manual" && item.status==="open");
-  const shown=(view==="open" ? openRequests.sort((a,b)=>sortOpenRequests(a,b,now)) : requests.filter(item=>
-    view==="practice" ? item.source==="practice" : item.source==="manual" && item.status!=="open").sort((a,b)=>
+  const currentContact=contact && requests.find(item=>item.id===contact.id);
+  const contactAllowed=!!(shop && currentContact && contact && currentContact.phone && canonicalPhone(currentContact.phone)===contact.phone &&
+    allowedContact(currentContact,contact.channel,doNotContact.has(contact.phone)));
+  useEffect(()=>{
+    if (contact && !contactAllowed) {
+      setContact(undefined);
+      setContactError(true);
+      requestTitle.current?.focus({preventScroll:true});
+    }
+  },[contact,contactAllowed]);
+  const openRequests=requests.filter(item=>item.source!=="practice" && item.status==="open");
+  const missedCalls=openRequests.filter(item=>item.source==="missed-call");
+  const newAlerts=missedCalls.filter(unreadAlert).length;
+  const shown=(view==="open" ? openRequests.sort((a,b)=>sortOpenRequests(a,b,now)) : view==="missed" ?
+    missedCalls.sort((a,b)=>Number(unreadAlert(b))-Number(unreadAlert(a)) || (b.ownerAlertAt ?? b.createdAt).localeCompare(a.ownerAlertAt ?? a.createdAt)) : requests.filter(item=>
+    view==="practice" ? item.source==="practice" : item.source!=="practice" && item.status!=="open").sort((a,b)=>
     (b.completedAt ?? b.createdAt).localeCompare(a.completedAt ?? a.createdAt)));
   const practice=shop && preview ? buildShopPractice(shop,preview) : undefined;
   const scenarioLabels={hours:t.hoursCase,services:t.servicesCase,unknown:t.unknownCase,booking:t.bookingCase,human:t.humanCase};
@@ -241,8 +285,8 @@ export function Shop({ data, mutate, busy, canManageRecipients }: PanelProps & {
     if (await mutate({type:"shop.request.update",id:scheduling.id,status:"open",dueAt},t.updated)) setScheduling(undefined);
   }
 
-  async function changeRequestStatus(id:string,status:"open"|"done") {
-    if (await mutate({type:"shop.request.update",id,status},t.updated)) {
+  async function changeRequestStatus(item:ShopRequest,status:"open"|"done") {
+    if (await mutate({type:"shop.request.update",id:item.id,status,version:item.inboundVersion},t.updated)) {
       requestTitle.current?.focus({preventScroll:true});
     }
   }
@@ -254,7 +298,7 @@ export function Shop({ data, mutate, busy, canManageRecipients }: PanelProps & {
     try {
       const params=new URLSearchParams({shopContact:id,channel});
       const prepared=await api<PreparedContact>(`/api/workspace?${params}`);
-      if (!document.hidden) setContact({...prepared,channel});
+      if (!document.hidden) setContact({...prepared,id,channel});
     } catch {
       setContactError(true);
     } finally {
@@ -272,6 +316,8 @@ export function Shop({ data, mutate, busy, canManageRecipients }: PanelProps & {
       </label>
     </Heading>
 
+    {newAlerts>0 && <div className={styles.alertBanner}><Bell size={20} aria-hidden="true"/><strong role="status">{t.newAlerts(newAlerts)}</strong>
+      <button type="button" className="bd-textlink" onClick={()=>{selectView("missed");requestTitle.current?.focus();}}>{t.review}</button></div>}
     <section className={`bd-box ${styles.panel}`} aria-labelledby="shop-profile-title">
       <div className={styles.sectionHead}>
         <div><h2 id="shop-profile-title">{shop && !editing ? shop.name : t.details}</h2>
@@ -307,6 +353,7 @@ export function Shop({ data, mutate, busy, canManageRecipients }: PanelProps & {
     </section>
 
     {shop && <>
+      <ShopCallSetup key={data.profile.id} canManageRecipients={canManageRecipients} language={language} requests={requests} />
       <section className={`bd-box ${styles.panel}`} aria-labelledby="shop-practice-title">
         <div><h2 id="shop-practice-title" ref={practiceTitle} tabIndex={-1}>{t.practiceTitle}</h2><p className="bd-form-note">{t.practiceHelp}</p></div>
         <form className={`bd-form ${styles.practiceForm}`} onSubmit={event=>{event.preventDefault();setPreview(scenario);setSavedPractice(false);}}>
@@ -329,7 +376,7 @@ export function Shop({ data, mutate, busy, canManageRecipients }: PanelProps & {
         </article>}
       </section>
 
-      <section className={`bd-box ${styles.panel}`} aria-labelledby="shop-requests-title">
+      <section id="missed-calls" className={`bd-box ${styles.panel}`} aria-labelledby="shop-requests-title">
         <div className={styles.sectionHead}>
           <div><h2 id="shop-requests-title" ref={requestTitle} tabIndex={-1}>{t.queue}</h2><p className="bd-form-note">{t.queueHelp}</p></div>
           <Button onClick={()=>{setDateError(false);setAdding(true);}}><Plus size={16} aria-hidden="true"/>{t.add}</Button>
@@ -337,26 +384,25 @@ export function Shop({ data, mutate, busy, canManageRecipients }: PanelProps & {
         {checkingContact && <p className="bd-form-note" role="status">{t.checkingContact}</p>}
         {contactError && <p className="bd-alert" role="alert">{t.contactUnavailable}</p>}
         <div className={styles.views} role="group" aria-label={t.requestModes}>
-          {(["open","done","practice"] as const).map(item=><button type="button" key={item} aria-pressed={view===item} onClick={()=>selectView(item)}>{t[item]}</button>)}
+          {(["open","missed","done","practice"] as const).map(item=><button type="button" key={item} aria-pressed={view===item} onClick={()=>selectView(item)}>{t[item]}</button>)}
         </div>
         {shown.length ? <ul className={styles.requests} role="list">
           {shown.slice(0,visible).map(item=><li key={item.id}>
             <RequestRow item={item} language={language} now={now} blocked={!!item.phone && doNotContact.has(item.phone)} busy={busy || checkingContact}
-              update={status=>void changeRequestStatus(item.id,status)} stop={()=>setStopping(item)}
+              update={status=>void changeRequestStatus(item,status)} stop={()=>setStopping(item)}
+              read={async()=>{if (await mutate({type:"shop.alert.read",id:item.id,version:item.inboundVersion},t.seen)) requestTitle.current?.focus({preventScroll:true});}}
               prepare={channel=>void prepareContact(item.id,channel)}
               schedule={()=>{setDateError(false);setScheduling(item);}} />
           </li>)}
-        </ul> : <Empty title={view==="open" ? t.emptyOpen : view==="done" ? t.emptyDone : t.emptyPractice}
-          detail={view==="open" ? t.emptyOpenHelp : view==="done" ? t.emptyDoneHelp : t.emptyPracticeHelp} />}
+        </ul> : <Empty title={view==="open" ? t.emptyOpen : view==="missed" ? t.emptyMissed : view==="done" ? t.emptyDone : t.emptyPractice}
+          detail={view==="open" ? t.emptyOpenHelp : view==="missed" ? t.emptyMissedHelp : view==="done" ? t.emptyDoneHelp : t.emptyPracticeHelp} />}
         {shown.length>visible && <div className={styles.actions}><Button secondary onClick={()=>setVisible(value=>value+20)}>
           {language==="Hindi" ? "और देखें" : language==="Telugu" ? "మరిన్ని చూడండి" : "Show more requests"}
         </Button></div>}
       </section>
     </>}
 
-    <ShopCallSetup canManageRecipients={canManageRecipients} language={language} />
-
-    {contact && <Modal title={contact.channel==="call" ? t.call : t.whatsapp} close={()=>setContact(undefined)}>
+    {contact && contactAllowed && <Modal title={contact.channel==="call" ? t.call : t.whatsapp} close={()=>setContact(undefined)}>
       <p className="bd-form-note">{contact.phone}</p>
       <div className={styles.actions}>{contact.channel==="call" ?
         <a className="bd-btn bd-primary" href={`tel:${contact.phone}`}>{t.call}</a> :
@@ -398,29 +444,34 @@ export function Shop({ data, mutate, busy, canManageRecipients }: PanelProps & {
   </div>;
 }
 
-function RequestRow({item,language,now,blocked,busy,update,stop,schedule,prepare}:{
+function RequestRow({item,language,now,blocked,busy,update,stop,schedule,prepare,read}:{
   item:ShopRequest;language:ShopLanguage;now:number;blocked:boolean;busy:boolean;
   update:(status:"open"|"done")=>void;stop:()=>void;schedule:()=>void;
   prepare:(channel:ContactChannel)=>void;
+  read:()=>void;
 }) {
   const t=copy[language];
   const phone=item.phone ? canonicalPhone(item.phone) : null;
   const optedOut=blocked || item.status==="opted-out";
   const active=item.status==="open";
-  const contactable=!!phone && active && !optedOut && item.source==="manual";
-  const canCall=contactable && item.permissionToCall;
-  const canMessage=contactable && item.permissionToMessage;
-  const canStop=!!phone && !optedOut && item.source==="manual";
+  const missed=item.source==="missed-call";
+  const canCall=allowedContact(item,"call",blocked);
+  const canMessage=allowedContact(item,"whatsapp",blocked);
+  const canStop=!!phone && !optedOut && item.source!=="practice";
   const priority=requestPriority(item.dueAt,now);
   const status=optedOut ? t.optedOut : item.status==="done" ? t.done : item.source==="practice" ? t.practice : [t.overdue,t.today,t.untimed,t.later][priority];
   const dueLabel=item.dueAt ? readableTime(item.dueAt,language) : "";
   return <article className={styles.request}>
     <div className={styles.requestHeader}>
-      <h3>{item.name}</h3>
+      <h3>{missed && item.name===missedCallerName ? phone || t.unknownCaller : item.name}</h3>
       <span className={`bd-pill ${priority===0 && active && !optedOut ? styles.overdue : ""}`}>{status}</span>
     </div>
-    <p>{item.request}</p>
-    {phone && <p className="bd-form-note">{phone}</p>}
+    <p>{missed && item.request===missedCallNoMessage ? t.noMessage : item.request}</p>
+    {missed ? <>
+      {phone && item.name!==missedCallerName && <p className="bd-form-note">{phone}</p>}
+      <p className={styles.due}>{t.missedLabel} · {t.received} <time dateTime={item.createdAt}>{readableTime(item.createdAt,language)} · {t.indiaTime}</time></p>
+      {!optedOut && <p className="bd-form-note">{!phone ? t.noNumber : item.permissionToCall ? t.callRequested : t.noPermission}</p>}
+    </> : phone && <p className="bd-form-note">{phone}</p>}
     {dueLabel && <p className={styles.due}><Clock3 size={15} aria-hidden="true"/><time dateTime={item.dueAt}>{dueLabel} · {t.indiaTime}</time></p>}
     <div className={styles.actions}>
       {canCall && <Button secondary disabled={busy} onClick={()=>prepare("call")}><Phone size={15} aria-hidden="true"/>{t.call}</Button>}
@@ -429,6 +480,7 @@ function RequestRow({item,language,now,blocked,busy,update,stop,schedule,prepare
       </Button>}
       {active && <Button secondary disabled={busy} onClick={()=>update("done")}><Check size={15} aria-hidden="true"/>{t.markDone}</Button>}
       {item.status==="done" && !optedOut && <Button secondary disabled={busy} onClick={()=>update("open")}>{t.reopen}</Button>}
+      {missed && active && item.ownerAlertAt && !item.alertReadAt && <Button secondary disabled={busy} onClick={read}>{t.markRead}</Button>}
     </div>
     {canStop && <div className={styles.smallActions}>
       {canCall && <button className="bd-textlink" type="button" disabled={busy} onClick={schedule}>{t.changeTime}</button>}
