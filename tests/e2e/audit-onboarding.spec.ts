@@ -64,7 +64,7 @@ test("a private brief survives email confirmation in another tab for the matchin
   await page.getByLabel("Agent language").selectOption("Telugu");
   await page.getByRole("button",{name:"Build my agent"}).click();
   await expect(page).toHaveURL(/\/signup\?draft=1$/);
-  await page.route("**/api/auth/signup",route=>route.fulfill({json:{user:null,message:"Check your email to confirm your account, then sign in."}}));
+  await page.route("**/api/auth/signup",route=>route.fulfill({json:{user:null,message:"If this email is new, check your inbox to confirm your account. Already have an account? Sign in instead."}}));
   await page.getByLabel("Your name").fill("Asha");
   await page.getByLabel("Email address").fill(email);
   await page.getByLabel("Password").fill(password);

@@ -66,7 +66,8 @@ export async function remoteSign(action: "login" | "signup", email: string, pass
   }
   const result: SessionResponse = await res.json();
   if (result.user?.is_anonymous === true) return {user:null};
-  if (!result.access_token || !result.user) return { user:null, message:"Check your email to confirm your account, then sign in." };
+  // Supabase answers a repeat sign-up like a new one, so the notice covers both cases without revealing which.
+  if (!result.access_token || !result.user) return { user:null, message:"If this email is new, check your inbox to confirm your account. Already have an account? Sign in instead." };
   return { user: profile(result.user), access: result.access_token, refresh: result.refresh_token, ...signupMetadata(result.user) };
 }
 export async function remoteUser(access?: string, refresh?: string): Promise<UserSession> {

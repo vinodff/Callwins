@@ -115,7 +115,7 @@ export function AuthScreen({ mode }: { mode: "login" | "signup" }) {
         const draftNotice=onboardingPreset(params.get("next"))==="shop"
           ? saved==="browser" ? " Your shop setup will open when you sign in on this browser." : saved==="tab" ? " Keep this tab open and sign in here to continue shop setup." : ""
           : saved==="browser" ? " Your agent draft will be here when you sign in on this browser." : saved==="tab" ? " Keep this tab open and sign in here to recover your agent draft." : "";
-        setNotice((response.message || "Check your email to finish creating your account.")+draftNotice);
+        setNotice((response.message || "If this email is new, check your inbox to finish creating your account. Already have an account? Sign in instead.")+draftNotice);
         if (kind === "signup" && whatsappSignup) {
           setSignupFinished(true);
           setChallengeId("");
