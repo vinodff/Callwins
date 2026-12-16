@@ -5,7 +5,7 @@ import styles from "../../components/public/PropertyDemo.module.css";
 
 export const metadata: Metadata = {
   title: "Try a property call",
-  description: "Explore how a CallsWins property agent handles a site visit, a callback, or a question it needs to verify.",
+  description: "Explore how a CallWins property agent handles a site visit, a callback, or a question it needs to verify.",
 };
 
 export default function SiteVisitDemoPage() {

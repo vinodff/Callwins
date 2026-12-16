@@ -199,7 +199,7 @@ export async function sign(req:NextRequest,action:string) {
   let auth:UserSession;
   if (remoteMode()) {
     auth = await remoteSign(action,email,password,name,proofValue);
-    if (!allowedHostedAccount(auth)) throw new ApiError("This account needs WhatsApp verification before it can open CallsWins.",403);
+    if (!allowedHostedAccount(auth)) throw new ApiError("This account needs WhatsApp verification before it can open CallWins.",403);
     if (auth.user && auth.access) auth.user = (await remoteWorkspace(auth.user,auth.access)).data.profile;
   } else if (action === "login") auth = await localLogin(email,password);
   else auth = await localRegister(email,name,password);

@@ -121,7 +121,7 @@ export function PhoneNumbers({numbers,onNumbersChange}:{numbers:string[]; onNumb
     </section>
     <section className="bd-box bd-padded" aria-label="Business caller IDs">
       <h2>Business caller IDs</h2>
-      <p className="bd-form-note">This is the number a recipient sees when CallsWins calls.</p>
+      <p className="bd-form-note">This is the number a recipient sees when CallWins calls.</p>
       {callers.loading && <p className="bd-form-note" role="status">Checking Vobiz numbers…</p>}
       {callers.error && <p className="bd-alert" role="alert">{callers.error}</p>}
       {!!callers.data?.callerIds.length && <ul className="bd-number-list">{callers.data.callerIds.map(phone=><li key={phone}>

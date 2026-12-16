@@ -82,7 +82,7 @@ export function Calls({ data,liveEnabled }: PanelProps & {liveEnabled:boolean}) 
       ...filtered.map(c=>({date:c.createdAt,cells:[c.name,c.phone,c.agentName,c.direction,c.language,outcomeLabel[c.outcome],c.createdAt,c.duration,c.leadSource || c.source,"Simulated",c.summary,"",transcript(c),"","",""]})),
       ...visibleLive.map(c=>({date:c.createdAt,cells:[c.name,c.phone,c.agentName,"outbound",c.language,liveStatusLabel[c.status],c.createdAt,c.duration,"Live test","Live",c.summary || "",c.callerId || "",transcript(c),c.review?.summary || "",c.review?.nextStep || "",c.review?.outcome || ""]})),
     ].sort((a,b)=>b.date.localeCompare(a.date));
-    downloadCsv("callswins-conversations.csv",[["Contact","Phone","Agent","Direction","Language","Outcome or status","Date","Seconds","Source","Mode","Summary","Caller ID","Transcript","AI call notes","Next step","Caller response"],...rows.map(row=>row.cells)]);
+    downloadCsv("callwins-conversations.csv",[["Contact","Phone","Agent","Direction","Language","Outcome or status","Date","Seconds","Source","Mode","Summary","Caller ID","Transcript","AI call notes","Next step","Caller response"],...rows.map(row=>row.cells)]);
   }
   return <><Heading title="Conversations" detail="Review call status, read transcripts, and export results."><Button secondary disabled={!hasResults} onClick={exportFile}><Download size={16}/>Export CSV</Button></Heading>
     <div className="bd-box">

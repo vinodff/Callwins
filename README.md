@@ -1,6 +1,6 @@
-# CallsWins
+# CallWins
 
-CallsWins is a multilingual calling workspace. Create an agent, import contacts, rehearse inbound and outbound calls, and review the results. It includes an original public website and voice library.
+CallWins is a multilingual calling workspace. Create an agent, import contacts, rehearse inbound and outbound calls, and review the results. It includes an original public website and voice library.
 
 ## Run locally
 
@@ -11,7 +11,7 @@ npm ci
 npm run dev
 ```
 
-Open [CallsWins](http://127.0.0.1:3000) and choose **Create a workspace** to start with a private, empty workspace and password sign-in. Practice calls are available after you set up an agent. Local accounts, calls and campaigns are saved in `.taalpost/workspace.sqlite`. Public requests are stored in `.taalpost/requests.sqlite` unless the database path is overridden.
+Open [CallWins](http://127.0.0.1:3000) and choose **Create a workspace** to start with a private, empty workspace and password sign-in. Practice calls are available after you set up an agent. Local accounts, calls and campaigns are saved in `.taalpost/workspace.sqlite`. Public requests are stored in `.taalpost/requests.sqlite` unless the database path is overridden.
 
 ## Supabase
 
@@ -28,7 +28,7 @@ Set `TAALPOST_CAMPAIGN_WORKER=1` in `.env.local`, restart the app, and run `npm 
 
 ## Integration points
 
-- **Shop missed calls.** Shops keep their published number using conditional busy and no-answer forwarding. CallsWins captures an incoming message, offers a callback, and alerts the owner in the workspace and optionally by email. See [missed-call setup and the forwarding test](LIVE-CALLS.md#missed-calls-on-a-shops-existing-number).
+- **Shop missed calls.** Shops keep their published number using conditional busy and no-answer forwarding. CallWins captures an incoming message, offers a callback, and alerts the owner in the workspace and optionally by email. See [missed-call setup and the forwarding test](LIVE-CALLS.md#missed-calls-on-a-shops-existing-number).
 
 - **Lead intake.** Settings shows an agent endpoint and workspace secret. See the app's [developer guide](http://127.0.0.1:3000/docs) for the API and idempotency header. CSV imports and the intake API can pass named variables such as `area` to an agent brief using `{area}`.
 - **Public request inbox.** Contact and partner forms return receipt IDs. Operators can read the `taalpost_requests` table in SQLite or Supabase. Its Supabase permissions are server-only.

@@ -7,7 +7,7 @@ import { channelLinks } from "./channels";
 import "../../app/public.css";
 
 export function BrandMark() {
-  return <span className="tp-logo"><span className="tp-logo-icon" aria-hidden="true"><i/><i/><i/><i/></span>CallsWins</span>;
+  return <span className="tp-logo"><span className="tp-logo-icon" aria-hidden="true"><i/><i/><i/><i/></span>CallWins</span>;
 }
 
 export function SiteHeader() {
@@ -36,7 +36,7 @@ export function SiteHeader() {
   return <header className="tp-header" ref={nav} onBlur={event=>{if (!event.currentTarget.contains(event.relatedTarget)) close();}}>
     <a className="tp-skip" href="#main-content">Skip to content</a>
     <div className="tp-nav">
-      <Link href="/" aria-label="CallsWins home" onClick={close}><BrandMark/></Link>
+      <Link href="/" aria-label="CallWins home" onClick={close}><BrandMark/></Link>
       <nav id="tp-nav-links" aria-label="Main navigation" className={'tp-nav-links' + (mobile ? ' tp-open' : '')}>
         <div className="tp-product-menu" ref={productMenu}>
           <button ref={productButton} type="button" aria-expanded={products} aria-controls="tp-product-links" onClick={() => setProducts(!products)}>Product <ChevronDown size={14}/></button>
@@ -58,11 +58,11 @@ export function SiteFooter() {
   const links = [
     ["Product",[["Instant leads","/product/instant-leads"],["Bulk campaigns","/product/campaigns"],["Inbound calls","/product/inbound"],["Voice library","/voices"],["Pricing","/pricing"]]],
     ["Explore",[["Industries","/industries"],["Languages","/languages"],["Resources","/resources"],["Glossary","/glossary"],["Compare workflows","/compare"]]],
-    ["CallsWins",[["Documentation","/docs"],["Contact","/contact"],["Agency services","/agency"],["Partners","/partners/apply"],["Sign in","/login"]]],
+    ["CallWins",[["Documentation","/docs"],["Contact","/contact"],["Agency services","/agency"],["Partners","/partners/apply"],["Sign in","/login"]]],
   ] as const;
   return <footer className="tp-footer"><div className="bd-container">
-    <div className="tp-footer-grid"><div><Link href="/" aria-label="CallsWins home"><BrandMark/></Link><p>A multilingual calling desk for Indian businesses.</p></div>
+    <div className="tp-footer-grid"><div><Link href="/" aria-label="CallWins home"><BrandMark/></Link><p>A multilingual calling desk for Indian businesses.</p></div>
     {links.map(([title,items]) => <div key={title}><h3>{title}</h3>{items.map(([label,href]) => <Link key={href} href={href}>{label}</Link>)}</div>)}</div>
-    <div className="tp-footer-base"><span>© {new Date().getFullYear()} CallsWins</span><Link href="/privacy">Privacy</Link><Link href="/terms">Terms</Link><Link href="/refunds">Billing and refunds</Link></div>
+    <div className="tp-footer-base"><span>© {new Date().getFullYear()} CallWins</span><Link href="/privacy">Privacy</Link><Link href="/terms">Terms</Link><Link href="/refunds">Billing and refunds</Link></div>
   </div></footer>;
 }

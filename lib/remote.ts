@@ -38,7 +38,7 @@ function confirmedAccount(user:RemoteUser) {
   return user.is_anonymous!==true && !!user.email && !!user.email_confirmed_at && Number.isFinite(Date.parse(user.email_confirmed_at));
 }
 function profile(user: RemoteUser): Profile {
-  return { id: user.id, email: user.email || "", name: user.user_metadata?.name || user.email?.split("@")[0] || "CallsWins account" };
+  return { id: user.id, email: user.email || "", name: user.user_metadata?.name || user.email?.split("@")[0] || "CallWins account" };
 }
 async function request(path: string, method: string, access?: string, data?: unknown, extra?: Record<string,string>, key = publicKey()): Promise<Response> {
   try {
@@ -110,7 +110,7 @@ export async function exchangeCode(code:string, verifier:string):Promise<UserSes
   if (!res.ok) throw new ApiError("The authentication link has expired. Please start again.",400);
   const result:SessionResponse=await res.json();
   if (!result.access_token || !result.user) throw new ApiError("Supabase returned an incomplete session.",503);
-  if (result.user.is_anonymous === true) throw new ApiError("Sign in with a CallsWins account.",401);
+  if (result.user.is_anonymous === true) throw new ApiError("Sign in with a CallWins account.",401);
   return {user:profile(result.user),access:result.access_token,refresh:result.refresh_token,verifiedEmail:confirmedAccount(result.user),...signupMetadata(result.user)};
 }
 export async function recoveryPassword(access:string,password:string) {

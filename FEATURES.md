@@ -1,4 +1,4 @@
-# CallsWins feature tracker
+# CallWins feature tracker
 
 The inventory follows Outpero's public product and pricing descriptions. Its signed-in workspace remains unverified. [Outpero platform capabilities](https://outpero.com/voice-ai-platform) · [Outpero pricing and features](https://outpero.com/pricing)
 
@@ -23,12 +23,12 @@ The inventory follows Outpero's public product and pricing descriptions. Its sig
 | 17 | P1 | Live call summaries and next steps | On-demand Sarvam notes with transcript and follow-up suggestion. | Call recordings and custom extraction fields pending. |
 | 18 | P2 | Carrier compliance and dispatch recovery | Approved test destinations and same-request retry for an uncertain receipt. | Production carrier route and registration. |
 | 19 | P0 | Telugu property-enquiry agent and public demo | Editable project facts, guided practice, and structured notes after an approved property test syncs. | Updated calling gateway for live property tests. |
-| 20 | P0 | Property follow-up inbox and site visit schedule | Consented website enquiries, requested callbacks, 30-minute reservations, rescheduling, and attendance. Practice and real reservations are separate. | Live carrier tests still use approved numbers. Booking is inside CallsWins. |
-| 21 | P0 | My shop setup and incoming practice | Guided shop details and six practice situations in English, Hindi, and Telugu. | Runs inside CallsWins. Incoming carrier routing is separate. |
+| 20 | P0 | Property follow-up inbox and site visit schedule | Consented website enquiries, requested callbacks, 30-minute reservations, rescheduling, and attendance. Practice and real reservations are separate. | Live carrier tests still use approved numbers. Booking is inside CallWins. |
+| 21 | P0 | My shop setup and incoming practice | Guided shop details and six practice situations in English, Hindi, and Telugu. | Runs inside CallWins. Incoming carrier routing is separate. |
 | 22 | P0 | Shop callback requests | Manual and forwarded requests, callback permission, missed-call inbox, optional owner email, due times and opt-outs. | Incoming capture needs an assigned line. Email needs an opted-in owner, configured sender and running alert worker. |
 | 23 | P0 | Live test connection check | Approved operators can check the connection. The dialer blocks new live tests when caller ID verification fails. | Live carrier credentials and reachable gateway. |
 
-All four migrations were exercised on isolated PostgreSQL 18.4 and applied to the connected CallsWins Supabase project. A hosted access check confirmed the application server can read the new incoming-call receipt table and anonymous access is denied. Earlier hosted checks covered guest sign-in, persisted lead intake and workspace isolation. The Vobiz outbound path has completed a live test. Incoming shop calls still require a real busy-line and no-answer test on the shop’s phone.
+All four migrations were exercised on isolated PostgreSQL 18.4 and applied to the connected CallWins Supabase project. A hosted access check confirmed the application server can read the new incoming-call receipt table and anonymous access is denied. Earlier hosted checks covered guest sign-in, persisted lead intake and workspace isolation. The Vobiz outbound path has completed a live test. Incoming shop calls still require a real busy-line and no-answer test on the shop’s phone.
 
 ## What to build next
 
@@ -45,14 +45,14 @@ Live lead-triggered calling, live bulk campaigns, and delivery to calendar or CR
 
 ## Try the property pilot
 
-1. Open **Try a property call** from the CallsWins homepage, try a sample case, and choose **Set up my property agent**. Add the project's verified details before placing an approved test call.
+1. Open **Try a property call** from the CallWins homepage, try a sample case, and choose **Set up my property agent**. Add the project's verified details before placing an approved test call.
 2. Run an interested or callback practice call. Open **Follow-ups → Practice** to review the result and try booking a slot without using real availability.
 3. For a real prospect who agreed to receive a call, use **Instant leads → Save to property follow-ups**, or connect one form through **Settings → Lead intake API**. A saved enquiry creates a task for your team. An approved operator can prepare a live test from the enquiry and confirm the recipient separately.
 4. Open **Follow-ups → Enquiries and live tests**. Add times when your team can show the property, reserve a slot once the buyer agrees, then record attendance after the visit.
 
 For a website integration, send `mode: "property-enquiry"`, `name`, `phone`, and `permissionToCall: true`. The form can also send `source`, `budget`, `preferredArea`, or `timeline`. Set the `X-Lead-Secret` header from your server and use the same `Idempotency-Key` for retries of that submission. The accepted response includes `followUpId`.
 
-The reservation records the agreed time inside CallsWins. Buyer confirmations, Google Calendar sync, and automatic outbound callbacks require a separate connection. For the pilot, compare attended visits per 100 eligible enquiries with the team's usual follow-up.
+The reservation records the agreed time inside CallWins. Buyer confirmations, Google Calendar sync, and automatic outbound callbacks require a separate connection. For the pilot, compare attended visits per 100 eligible enquiries with the team's usual follow-up.
 
 ## My shop
 

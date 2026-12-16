@@ -95,7 +95,7 @@ export function PropertyDemo() {
         </header>
         <ol className={styles.transcript} role="list">
           {current.lines.map((line,index)=><li key={`${current.id}-${index}`} className={line.speaker==="buyer" ? styles.buyer : styles.agent}>
-            <span className={styles.speaker}>{line.speaker==="buyer" ? "Buyer" : "CallsWins agent"}</span>
+            <span className={styles.speaker}>{line.speaker==="buyer" ? "Buyer" : "CallWins agent"}</span>
             <p lang={telugu ? "te" : "en"}>{telugu ? line.te : line.en}</p>
           </li>)}
         </ol>

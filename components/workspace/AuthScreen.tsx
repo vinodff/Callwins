@@ -153,7 +153,7 @@ export function AuthScreen({ mode }: { mode: "login" | "signup" }) {
         <p>Make every<br />conversation <em>count.</em></p>
         <div className="bd-auth-wave" aria-hidden>{Array.from({length: 37}, (_, i) => <i key={i} style={{height: Math.round(12 + Math.abs(Math.sin(i * .31) * Math.cos(i * .87)) * 65) + "px"}} />)}</div>
       </div>
-      <small>CallsWins · Voice operations</small>
+      <small>CallWins · Voice operations</small>
     </aside>
     <section className="bd-auth-main"><Link className="bd-back" href="/"><ArrowLeft size={16} /> Back to home</Link>
       <div className="bd-auth-form"><span className="bd-auth-icon"><AudioLines size={26}/></span>
@@ -166,7 +166,7 @@ export function AuthScreen({ mode }: { mode: "login" | "signup" }) {
           {formMode === "login" && capabilities?.recovery && <div><button type="button" className="bd-textlink" onClick={()=>{setError("");setNotice("");setFormMode("forgot");}}>Forgot password?</button></div>}
           {whatsappSignup && !signupFinished && <>
             <label>WhatsApp phone number<input ref={phoneRef} name="phone" type="tel" autoComplete="tel" maxLength={30} placeholder="+91 98765 43210" required disabled={!!busy} aria-describedby="signup-phone-help" onChange={clearCode} /></label>
-            <p className="bd-form-note" id="signup-phone-help">Use a number you can access. CallsWins will send a verification code on WhatsApp when you request one.</p>
+            <p className="bd-form-note" id="signup-phone-help">Use a number you can access. CallWins will send a verification code on WhatsApp when you request one.</p>
             <button type="button" className="bd-btn bd-secondary" disabled={!ready || !!busy} onClick={()=>void requestCode()}>
               {busy==="signup-code" && <LoaderCircle className="bd-spin" size={16}/>}
               {challengeId ? "Send a new WhatsApp code" : "Send code on WhatsApp"}
@@ -181,7 +181,7 @@ export function AuthScreen({ mode }: { mode: "login" | "signup" }) {
         {ordinary ? <>{(canUseGoogle || capabilities?.testDemo) && <div className="bd-or"><span>or</span></div>}
         {canUseGoogle && <button className="bd-btn bd-secondary full bd-google" onClick={google} disabled={!ready || !!busy}>Continue with Google</button>}
         {capabilities?.testDemo && <button className="bd-btn bd-secondary full" onClick={() => void submit("demo", {})} disabled={!ready || !!busy}>{busy === "demo" ? <LoaderCircle className="bd-spin" size={15}/> : <Play size={15}/>} Try a demo workspace</button>}
-        <p className="bd-auth-switch">{signup ? "Already have an account? " : "New to CallsWins? "}<Link href={(signup ? "/login" : "/signup") + query}>{signup ? "Sign in" : "Create an account"}</Link></p></> : <p className="bd-auth-switch"><button type="button" className="bd-textlink" onClick={()=>{setFormMode("login");setNotice("");setError("");setQuery("");window.history.replaceState(null,"","/login");}}>Return to sign in</button></p>}
+        <p className="bd-auth-switch">{signup ? "Already have an account? " : "New to CallWins? "}<Link href={(signup ? "/login" : "/signup") + query}>{signup ? "Sign in" : "Create an account"}</Link></p></> : <p className="bd-auth-switch"><button type="button" className="bd-textlink" onClick={()=>{setFormMode("login");setNotice("");setError("");setQuery("");window.history.replaceState(null,"","/login");}}>Return to sign in</button></p>}
       </div>
     </section>
   </main>;

@@ -27,7 +27,7 @@ export function Overview({ data, live }: PanelProps & {live:LiveAccess}) {
   const practiceHref=data.agents.length===1 ? "/workspace/agents?test="+encodeURIComponent(data.agents[0].id) : "/workspace/agents";
   const next=[
     {title:"Create your first voice agent",description:"Choose a language and write a short instruction, like asking a customer when they can visit.",label:"Create a voice agent",href:"/workspace/agents?new=1"},
-    {title:"Try a practice call",description:"Use a sample customer to see how a call would go. CallsWins won’t dial a phone for a practice call.",label:data.agents.length===1 ? "Try a practice call" : "Choose an agent to test",href:practiceHref},
+    {title:"Try a practice call",description:"Use a sample customer to see how a call would go. CallWins won’t dial a phone for a practice call.",label:data.agents.length===1 ? "Try a practice call" : "Choose an agent to test",href:practiceHref},
     {title:"See how your calls went",description:"Open a conversation to read the transcript and see what to do next.",label:"Review conversations",href:(liveCount ?? 0)>0 ? "/workspace/calls" : "/workspace/calls?mode=practice"},
   ][step];
   const totals = [

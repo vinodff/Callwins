@@ -35,7 +35,7 @@ export function POST(req: NextRequest) {
     if (typeof emailAlerts !== "boolean") throw new ApiError("Choose whether to receive missed-call emails.");
     const workspace = await update(state => {
       if (emailAlerts && (!state.shop || !inboundDestinationFor(actor.id) || !emailPreference(actor.id, email, state).emailAvailable)) {
-        throw new ApiError("Ask your CallsWins administrator to finish setting up your shop’s email alerts.", 409);
+        throw new ApiError("Ask your CallWins administrator to finish setting up your shop’s email alerts.", 409);
       }
       setEmailPreference(actor.id, email, state, emailAlerts);
     });

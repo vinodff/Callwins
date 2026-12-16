@@ -89,7 +89,7 @@ export function FollowUps({data,mutate,busy}:PanelProps) {
   }
 
   return <>
-    <Heading title="Property follow-ups" detail="Review what buyers asked for, plan callbacks, and reserve site visits in CallsWins.">
+    <Heading title="Property follow-ups" detail="Review what buyers asked for, plan callbacks, and reserve site visits in CallWins.">
       <Button disabled={!agents.length} onClick={()=>setAdding(true)}><CalendarPlus size={16} aria-hidden="true"/>Add visit slot</Button>
     </Heading>
     <div className={styles.mode} role="group" aria-label="Call results to show">
@@ -181,13 +181,13 @@ function FollowUpEditor({row,slots,mutate,busy,close}:{row:PropertyFollowUp;slot
       <p className="bd-form-note">{row.contactName} · {row.projectName}{row.source==="practice" && " · Practice"}</p>
       <label>Status<select value={status} onChange={e=>setStatus(e.target.value as Stage)}>{options.map(stage=><option key={stage} value={stage}>{stages[stage]}</option>)}</select></label>
       {status==="callback" && <label>Callback time (IST)<input name="callbackAt" type="datetime-local" defaultValue={indiaTimeInput(row.callbackAt)} required/></label>}
-      {status==="callback" && <p className="bd-form-note">CallsWins records the callback time for your team.</p>}
+      {status==="callback" && <p className="bd-form-note">CallWins records the callback time for your team.</p>}
       {status==="booked" && <>
         <label>Visit slot<select name="visitSlotId" defaultValue={row.visitSlotId || ""} required>
           <option value="">{slots.length ? "Choose a time" : "No available slots"}</option>
           {slots.map(slot=><option key={slot.id} value={slot.id}>{dateLabel(slot.startsAt)}</option>)}
         </select></label>
-        <p className="bd-form-note">{slots.length ? "This reserves the visit inside CallsWins. Share the details with the buyer separately." : "Add a visit slot for this property before saving a booking."}</p>
+        <p className="bd-form-note">{slots.length ? "This reserves the visit inside CallWins. Share the details with the buyer separately." : "Add a visit slot for this property before saving a booking."}</p>
       </>}
       <div className="bd-actions"><Button secondary onClick={close} disabled={busy}>Cancel</Button><Button type="submit" busy={busy} disabled={status==="booked" && !slots.length}>Save follow-up</Button></div>
     </form>

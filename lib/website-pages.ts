@@ -70,7 +70,7 @@ async function connect(url:URL,signal:AbortSignal) {
     family:pinned.family,
     lookup:(_name,{all},callback)=>all ? callback(null,[pinned]) : callback(null,pinned.address,pinned.family),
     signal,
-    headers:{"Accept":"text/html,application/xhtml+xml","Accept-Encoding":"identity","User-Agent":"CallsWinsWebsiteImport/1.0"},
+    headers:{"Accept":"text/html,application/xhtml+xml","Accept-Encoding":"identity","User-Agent":"CallWinsWebsiteImport/1.0"},
   };
   return new Promise<IncomingMessage>((resolve,reject)=>{
     const client=url.protocol==="https:" ? requestHttps(url,{...options,rejectUnauthorized:true},resolve) : requestHttp(url,options,resolve);
