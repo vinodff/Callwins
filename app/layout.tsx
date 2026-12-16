@@ -7,6 +7,15 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: { default: "CallWins · AI voice agents for Indian business", template: "%s · CallWins" },
   description: "Design multilingual voice agents, organise calling campaigns, and review every conversation in one workspace.",
+  // favicon.svg in the same folder wraps a 1.3 MB raster, so it is deliberately not linked.
+  icons: {
+    icon: [
+      { url: "/favicon/favicon.ico", sizes: "any" },
+      { url: "/favicon/favicon-96x96.png", type: "image/png", sizes: "96x96" },
+    ],
+    apple: { url: "/favicon/apple-touch-icon.png", sizes: "180x180" },
+  },
+  manifest: "/favicon/site.webmanifest",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
