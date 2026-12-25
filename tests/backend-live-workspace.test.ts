@@ -41,6 +41,28 @@ function fixtures() {
 const noNetwork:typeof fetch=async()=>{throw new Error("Unexpected network request");};
 const json=(body:unknown)=>Response.json(body);
 
+test("live requests use saved product answers and room tone, including the campaign path",async()=>{
+  const product={language:"Telugu",name:"Sample",answers:{overview:"Approved response",website:"example dot test"}};
+  for (const campaign of [undefined,{id:randomUUID(),name:"List",brief:"Personalized brief"}]) {
+    const {input,update,read}=fixtures();
+    await update(state=>{
+      const agent=state.agents[0];
+      const change={...agent,type:"agent.save",language:"Telugu",product,roomTone:true};
+      assert.throws(()=>mutate(state,{...change,property:project}),/one source/);
+      mutate(state,change);
+    });
+    const call=await submitLiveCall(operator,{...input,product:{name:"Spoofed"}},update,async(_,init)=>{
+      const payload=JSON.parse(String(init?.body));
+      assert.deepEqual(payload.product,product);
+      assert.equal(payload.roomTone,true);
+      if (campaign) assert.equal(payload.brief,campaign.brief);
+      return json({id:"product-call"});
+    },campaign);
+    assert.equal(call.status,"queued");
+    assert.deepEqual((await read()).liveCalls?.[0].product,product);
+  }
+});
+
 test("live tests require trusted operator identity, approved Indian number, confirmation and contact calling permission",async()=>{
   const {input,update,read}=fixtures();
   for(const identity of [{...operator,trustedIdentity:false},{...operator,email:"other@example.test"},{...operator,email:"guest@demo.invalid"}]){

@@ -18,6 +18,14 @@ The Next.js route under `/api/voice` receives Vobiz callbacks and a bidirectiona
 - A signed job binding lets the server save the final result even when the browser closes. If a carrier charge arrives late or the database is unavailable during hangup, use **Refresh carrier status** on the existing conversation. This only reads the current job. Never share signed callback URLs or gateway tokens.
 - To pause new dialing, disable `TAALPOST_ENABLE_LIVE_CALLS` and redeploy. Keep the hosted route available for in-flight callbacks. Lead intake and scheduled practice campaigns do not automatically dial real numbers.
 
+## Product questions on outbound calls
+
+In **Voice agents → Edit**, enable **Use product answers on live calls**. Enter the product name, the language of the approved text and a short overview. Use **Answer topic** to add the website, installation steps by device, audio setup, prices, trial limits and support route. Leave unverified answers blank. Spell out domains as you would pronounce them on a phone. Keep the website and pricing answers current when the source pages change. A product agent uses these answers as the source of business facts. Shop and property agents use their own separate settings.
+
+**Try a question without calling** tests the instant answers and follow-ups on the device. It does not send questions to the speech provider. On live calls, the gateway resolves clear questions locally. For ambiguous wording it asks the model to select an approved topic using recent turns. Missing answers, invalid selections and service timeouts produce an uncertainty response. A switch to another language may require translation by the provider. The call still identifies the assistant as AI. A callback request in a transcript does not schedule a call.
+
+**Add quiet room tone under live speech** is optional. It mixes low-level synthetic noise into outgoing speech only. It adds no playback frames or extra microphone audio. Save the agent before testing. New calls use the new settings. Existing call receipts preserve the original settings, and a pending campaign needs a fresh draft after agent changes.
+
 ## Live bulk campaigns
 
 1. Deploy the hosted voice service and the campaign routes. Apply the [live campaign migration](supabase/migrations/202612250002_live_campaigns.sql) and run [the scheduler setup](supabase/campaign-scheduler.sql) once on the production Supabase project. If hosting elsewhere, change the target domain in the scheduler before installing it. Check that the named job is active and succeeds in Supabase Cron. The standalone practice worker is independent.

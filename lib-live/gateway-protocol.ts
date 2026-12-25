@@ -3,6 +3,9 @@ import { setTimeout as delay } from "node:timers/promises";
 import { WebSocket } from "ws";
 import { readPropertyProject } from "../lib/property-data";
 import { readShopFacts } from "../lib/shop-facts";
+import { readProductFacts, type ProductFacts } from "../lib/product-facts";
+import { createRoomTone } from "./room-tone";
+import { productClosing } from "./product-dialogue";
 import { languages, type Language, type PropertyProject, type ShopFacts } from "../lib/types";
 import { callbackRunner, createCallFollowupDialogue, readCallFollowupGrant, type CallFollowupGrant, type RunCallFollowup } from "./call-followup";
 import { languageSwitchLine, openingLine, readCallLanguageRequest, refusalGoodbye, repeatLine, unheardGoodbye } from "./conversation-style";
@@ -11,7 +14,7 @@ import { type SpeechProvider } from "./speech";
 
 export type Status = "queued" | "ringing" | "connected" | "completed" | "failed" | "no-answer" | "busy";
 export type Turn = { speaker: "Agent" | "Contact"; text: string };
-export interface JobInput { phone: string; contactName: string; agentId: string; language: Language; brief: string; callerId?: string; property?: PropertyProject; shop?: ShopFacts; followup?:CallFollowupGrant }
+export interface JobInput { phone: string; contactName: string; agentId: string; language: Language; brief: string; callerId?: string; property?: PropertyProject; shop?: ShopFacts; product?:ProductFacts; roomTone?:boolean; followup?:CallFollowupGrant }
 export interface Row { id: string; fingerprint: string; input: string; status: Status; duration: number; transcript: string; summary: string; created: number; connected: number | null; carrier: string | null }
 export interface Config { token: string; origin: string; authId: string; authToken: string; from: string; database: string; maxCalls: number; enabledLanguages?: Language[]; runFollowup?:RunCallFollowup }
 
@@ -60,9 +63,11 @@ export function parseJob(value: unknown): JobInput | null {
       (callerId!==undefined && (typeof callerId!=="string" || !phone.test(callerId)))) return null;
   const property=data.property===undefined ? undefined : readPropertyProject(data.property);
   const shop=data.shop===undefined ? undefined : readShopFacts(data.shop);
+  const product=data.product===undefined ? undefined : readProductFacts(data.product);
+  if (product===null || (product && (property || shop)) || (data.roomTone!==undefined && typeof data.roomTone!=="boolean")) return null;
   const followup=data.followup===undefined ? undefined : readCallFollowupGrant(data.followup);
   if (property===null || shop===null || (shop && property) || followup===null || (followup?.visits && !property)) return null;
-  return {phone:destination, contactName:contactName.trim(), agentId, language:language as Language, brief:brief.trim(), callerId, property, shop, followup};
+  return {phone:destination, contactName:contactName.trim(), agentId, language:language as Language, brief:brief.trim(), callerId, property, shop, product, roomTone:data.roomTone, followup};
 }
 export class RequestError extends Error {
   constructor(readonly status: number, message: string, readonly reason?:string) { super(message); }
@@ -104,9 +109,10 @@ export function streamXml(media:string, limit:number) {
 
 export function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, append: (turn:Turn)=>void, fail:()=>void, runFollowup?:RunCallFollowup, enabledLanguages?:Language[], limit=callLimit) {
   const input = JSON.parse(job.input) as JobInput;
-  const context=input.property ? {property:input.property,recipientName:input.contactName} : input.shop ? {shop:input.shop} : undefined;
+  const context=input.property ? {property:input.property,recipientName:input.contactName} : input.shop ? {shop:input.shop} : input.product ? {product:input.product} : undefined;
+  const mix=input.roomTone ? createRoomTone() : undefined;
   let language=input.language;
-  const greeting=()=>input.shop ? shopOpeningLine(language,input.shop.name) : openingLine(language,input.property?.name);
+  const greeting=()=>input.shop ? shopOpeningLine(language,input.shop.name) : openingLine(language,input.property?.name ?? input.product?.name);
   const actionDialogue=()=>createCallFollowupDialogue(language,input.followup ?? {token:"",whatsapp:false,visits:false},
     runFollowup ?? (async()=>({status:"unavailable"})));
   let followup=actionDialogue();
@@ -182,7 +188,7 @@ export function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, app
           if (ws.bufferedAmount>256_000 || sent+Math.min(320,bytes.length-i)>960_000) throw Error("Speech exceeded output limit");
           const frame=bytes.subarray(i,i+320);
           sent+=frame.length;
-          command({event:"playAudio",media:{contentType:"audio/x-mulaw",sampleRate:8000,payload:frame.toString("base64")}});
+          command({event:"playAudio",media:{contentType:"audio/x-mulaw",sampleRate:8000,payload:(mix ? mix(frame) : frame).toString("base64")}});
         }
       }
       if (closed || signal.aborted) return;
@@ -232,7 +238,7 @@ export function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, app
               askedToRepeat=false;
               interrupt();
               add({speaker:"Contact",text});
-              const goodbye=refusalGoodbye(language,text);
+              const goodbye=refusalGoodbye(language,text) || (input.product && productClosing(language,text));
               if (goodbye) {sayGoodbye(goodbye); return;}
               const preference=readCallLanguageRequest(text);
               if (preference && preference.language!==language && (!enabledLanguages || enabledLanguages.includes(preference.language))) {

@@ -3,6 +3,7 @@ import { canonicalPhone } from "./phone";
 import { languages, outcomes, propertyFollowUpStatuses, shopKinds, shopLanguages, shopScenarios, type Agent, type Campaign, type Contact, type Direction, type Outcome, type Profile, type ShopRequest, type Workspace } from "./types";
 import { contactHasOptedOut, isAvailablePropertyVisitSlot, recordPracticePropertyFollowUp, recordPropertyEnquiry } from "./property";
 import { readPropertyProject } from "./property-data";
+import { readProductFacts } from "./product-facts";
 import { readShopFacts, shopFactLimits } from "./shop-facts";
 import { buildShopPractice } from "./shop-practice";
 import { simulatedProvider } from "./simulation";
@@ -441,6 +442,11 @@ export function mutate(state: Workspace, raw: unknown) {
     if (data.useShopFacts!==undefined && typeof data.useShopFacts!=="boolean") throw new ApiError("Choose whether to use your shop facts.");
     const useShopFacts=data.useShopFacts ?? existing?.useShopFacts;
     const savedProperty=data.property===undefined ? existing?.property : property;
+    const product=data.product===undefined ? existing?.product : data.product===null ? null : readProductFacts(data.product);
+    if (data.product!=null && !product) throw new ApiError("Add a product name and overview. Each answer can contain up to 360 characters.");
+    if (product && (savedProperty || useShopFacts)) throw new ApiError("Choose one source for the agent’s answers.");
+    if (data.roomTone!==undefined && typeof data.roomTone!=="boolean") throw new ApiError("Choose whether to include room tone.");
+    const roomTone=data.roomTone ?? existing?.roomTone;
     if (useShopFacts && savedProperty) throw new ApiError("Choose shop facts or property facts for this agent.");
     if (useShopFacts && !readShopFacts(state.shop)) throw new ApiError("Save your business details in My shop first.");
     if (existing) {
@@ -450,6 +456,11 @@ export function mutate(state: Workspace, raw: unknown) {
       if (useShopFacts) existing.useShopFacts=true;
       else delete existing.useShopFacts;
     } else state.agents.unshift({id:randomUUID(),createdAt:new Date().toISOString(),...fields,...(property ? {property} : {}),...(useShopFacts ? {useShopFacts:true} : {})});
+    const agent=existing ?? state.agents[0];
+    if (product) agent.product=product;
+    else delete agent.product;
+    if (roomTone) agent.roomTone=true;
+    else delete agent.roomTone;
   } else if (type === "agent.delete") {
     const agent = findItem(state.agents, data.id, "Agent");
     if (state.campaigns.some(c => c.agentId === agent.id)) throw new ApiError("This agent is used by a saved campaign.", 409);

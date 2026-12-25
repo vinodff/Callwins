@@ -97,6 +97,35 @@ test("live gateway authenticates and validates before reserving a call",async ()
     assert.equal((await g.webhook(g.carrier[0].ring_url,{CallUUID:randomUUID()})).status,403);
   } finally {await g.gateway.close();}
 });
+test("product audio streams room tone only outbound and passes the saved facts to the dialogue",async()=>{
+  const g=await start();
+  try {
+    const product={language:"Telugu",name:"Sample",answers:{overview:"Approved overview."}};
+    const payload={...input,language:"Telugu",product,roomTone:true};
+    assert.equal((await g.submit(randomUUID(),{...payload,product:{}})).status,422);
+    assert.equal((await g.submit(randomUUID(),{...payload,roomTone:"yes"})).status,422);
+    assert.equal((await g.submit(randomUUID(),{...payload,property})).status,422);
+    assert.equal((await g.submit(randomUUID(),payload)).status,202);
+    const xml=await (await g.webhook(g.carrier[0].answer_url)).text();
+    const target=xml.match(/<Stream[^>]*>([^<]+)/)?.[1];
+    assert.ok(target);
+    const ws=new WebSocket(g.localUrl(target,true));
+    await once(ws,"open");
+    const received=once(ws,"message");
+    ws.send(JSON.stringify({event:"start",start:{streamId:randomUUID(),callId:carrierId,mediaFormat:{encoding:"audio/x-mulaw",sampleRate:8000}}}));
+    const outgoing=Buffer.from(JSON.parse((await received)[0].toString()).media.payload,"base64");
+    assert.equal(outgoing.length,320);
+    assert.ok(outgoing.some(v=>v!==255));
+    assert.match(g.fixture.spoken[0],/ఏఐ.*Sample/);
+    g.fixture.callbacks!.onTranscript("డౌన్లోడ్ ఎలా?");
+    assert.deepEqual(g.fixture.context,{product});
+    const ended=once(ws,"close");
+    ws.send(JSON.stringify({event:"media",media:{payload:"////"}}));
+    ws.send(JSON.stringify({event:"stop"}));
+    await ended;
+    assert.deepEqual(g.fixture.buffers,[Buffer.from([255,255,255])]);
+  } finally {await g.gateway.close();}
+});
 test("property jobs authenticate, deduplicate and use the saved project during the call",async()=>{
   const g=await start();
   try {

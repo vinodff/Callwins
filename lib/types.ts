@@ -1,3 +1,5 @@
+import type { ProductFacts } from "./product-facts";
+
 export const languages = ["Hindi", "English", "Tamil", "Telugu", "Kannada", "Malayalam", "Marathi"] as const;
 export type Language = (typeof languages)[number];
 export const outcomes = ["interested", "callback", "declined", "no-answer"] as const;
@@ -36,7 +38,7 @@ export interface PropertyFollowUp {
 }
 export interface PropertyVisitSlot {id:string; agentId:string; projectName?:string; projectLocation?:string; startsAt:string}
 export interface PropertyIntakeReceipt {agentId:string; key:string; fingerprint:string; followUpId:string}
-export interface Agent { id: string; name: string; language: Language; voice: string; brief: string; createdAt: string; property?:PropertyProject; useShopFacts?:true }
+export interface Agent { id: string; name: string; language: Language; voice: string; brief: string; createdAt: string; property?:PropertyProject; useShopFacts?:true; product?:ProductFacts; roomTone?:boolean }
 export interface Contact { id: string; name: string; phone: string; createdAt: string; dnd: boolean; variables?: Record<string,string> }
 export const carrierStatuses = ["queued","ringing","connected","completed","failed","no-answer","busy"] as const;
 export type CarrierStatus = typeof carrierStatuses[number];
@@ -61,6 +63,8 @@ export interface LiveCall {
   review?: LiveCallReview;
   property?: PropertyProject;
   shop?: ShopFacts;
+  product?:ProductFacts;
+  roomTone?:boolean;
   followup?: {whatsapp:boolean;visits:boolean;expires:number};
   carrierCharge?: LiveCarrierCharge;
   carrierChargeProof?: string;
@@ -124,7 +128,7 @@ export interface Workspace {
 }
 export interface ContactInput { name: string; phone: string; variables?:Record<string,string> }
 export type Command =
-  | { type: "agent.save"; id?: string; name: string; language: Language; voice: string; brief: string; property?: PropertyProject|null; useShopFacts?:boolean }
+  | { type: "agent.save"; id?: string; name: string; language: Language; voice: string; brief: string; property?: PropertyProject|null; useShopFacts?:boolean; product?:ProductFacts|null; roomTone?:boolean }
   | { type: "agent.delete" | "campaign.start" | "campaign.step" | "campaign.pause" | "campaign.retry"; id: string }
   | { type: "contact.add"; name: string; phone: string }
   | { type: "contact.dnd"; id: string; dnd: boolean }

@@ -1,0 +1,55 @@
+"use client";
+import { useState } from "react";
+import { productTopics, topicKeys, type ProductFacts, type ProductTopic } from "../../lib/product-facts";
+import { languages, type Language } from "../../lib/types";
+import { directProductReply, productClosing } from "../../lib-live/product-dialogue";
+import { refusalGoodbye } from "../../lib-live/conversation-style";
+import type { ChatTurn } from "../../lib-live/speech";
+import styles from "./PropertyWorkspace.module.css";
+
+export function ProductAnswers({value,change}:{value:ProductFacts;change:(product:ProductFacts)=>void}) {
+  const [topic,setTopic]=useState<ProductTopic>("website");
+  const [question,setQuestion]=useState("");
+  const [history,setHistory]=useState<ChatTurn[]>([]);
+  const [needsModel,setNeedsModel]=useState(false);
+  const count=topicKeys.filter(key=>value.answers[key]?.trim()).length;
+  function update(key:ProductTopic,answer:string) {
+    change({...value,answers:{...value.answers,[key]:answer}});
+  }
+  function preview() {
+    if (!question.trim()) return;
+    const turns:ChatTurn[]=[...history.slice(-8),{role:"user",content:question.trim()}];
+    const reply=refusalGoodbye(value.language,question) || productClosing(value.language,question) || directProductReply(value.language,value,turns);
+    setNeedsModel(!reply);
+    if (reply) {
+      setHistory([...turns,{role:"assistant",content:reply}]);
+      setQuestion("");
+    }
+  }
+  return <fieldset className={styles.projectFields}>
+    <legend>Product answers · {count} filled in</legend>
+    <p className="bd-form-note">Write short answers as you want them spoken. Use verified details, spell out web addresses for listeners and leave unknown topics blank.</p>
+    <label>Product name<input required maxLength={80} value={value.name} onChange={e=>change({...value,name:e.target.value})}/></label>
+    <label>Answer language<select value={value.language} onChange={e=>change({...value,language:e.target.value as Language})}>{languages.map(l=><option key={l}>{l}</option>)}</select></label>
+    <label>What the product does<textarea required maxLength={360} rows={3} value={value.answers.overview ?? ""} onChange={e=>update("overview",e.target.value)}/></label>
+    <label>Answer topic<select value={topic} onChange={e=>setTopic(e.target.value as ProductTopic)}>
+      {topicKeys.filter(key=>key!=="overview").map(key=><option key={key} value={key}>{productTopics[key]}{value.answers[key]?.trim() ? " ✓" : ""}</option>)}
+    </select></label>
+    <label>{productTopics[topic]}<textarea key={topic} rows={4} value={value.answers[topic] ?? ""} maxLength={360} onChange={e=>update(topic,e.target.value)}/></label>
+    <p className="bd-form-note">Switch topics to add more answers. Save the agent to apply all edits. Review any new prices or setup steps here when your website changes.</p>
+    <details>
+      <summary>Try a question without calling</summary>
+      <p className="bd-form-note">Preview instant answers in {value.language}. Follow-up questions use this chat. No audio or AI requests are sent.</p>
+      <div aria-live="polite">
+        {history.map((turn,index)=><p className="bd-form-note" key={index}><b>{turn.role==="user" ? "You" : "Agent"}</b> · {turn.content}</p>)}
+        {needsModel && <p className="bd-form-note">No instant match. On a live call the AI will check for a relevant saved answer.</p>}
+      </div>
+      <label>Test question<input maxLength={400} value={question} onChange={e=>setQuestion(e.target.value)}
+        onKeyDown={e=>{if (e.key==="Enter" && !e.nativeEvent.isComposing) {e.preventDefault();preview();}}}/></label>
+      <div className="bd-actions">
+        <button type="button" className="bd-textlink" onClick={()=>{setHistory([]);setQuestion("");setNeedsModel(false);}}>Reset chat</button>
+        <button type="button" className="bd-btn bd-secondary" disabled={!question.trim() || !value.answers.overview?.trim()} onClick={preview}>Test answer</button>
+      </div>
+    </details>
+  </fieldset>;
+}

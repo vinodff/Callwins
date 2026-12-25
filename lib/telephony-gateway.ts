@@ -1,11 +1,14 @@
 import { ApiError, field, phoneNumber } from "./domain";
 import type { Language, PropertyProject, ShopFacts } from "./types";
+import type { ProductFacts } from "./product-facts";
 
 export interface OutboundJob {
   requestId: string; agentId: string; language: Language; brief: string; contactName: string; phone: string; callerId?: string;
   resultToken?: string;
   property?: PropertyProject;
   shop?: ShopFacts;
+  product?:ProductFacts;
+  roomTone?:boolean;
   followup?: {token:string;whatsapp:boolean;visits:boolean};
 }
 export interface CarrierReceipt { id: string; status: "queued"; simulated: false }
@@ -42,7 +45,7 @@ export async function queueCarrierCall(job: OutboundJob, send: typeof fetch = fe
   if (url.protocol !== "https:" || url.username || url.password) throw new ApiError("Configure an HTTPS telephony gateway.",503);
   if (job.followup || job.property || job.shop) url.pathname=url.pathname.replace(/\/$/,"")+(job.followup ? "/actions" : job.shop ? "/shop" : "/property");
   const requestId = field(job.requestId,"Request ID",128);
-  const payload = { phone:phoneNumber(job.phone), contactName:field(job.contactName,"Contact name",100), agentId:field(job.agentId,"Agent ID",100), language:job.language, brief:field(job.brief,"Call brief",4000), ...(job.callerId ? {callerId:phoneNumber(job.callerId)} : {}), property:job.property, shop:job.shop, followup:job.followup };
+  const payload = { phone:phoneNumber(job.phone), contactName:field(job.contactName,"Contact name",100), agentId:field(job.agentId,"Agent ID",100), language:job.language, brief:field(job.brief,"Call brief",4000), ...(job.callerId ? {callerId:phoneNumber(job.callerId)} : {}), property:job.property, shop:job.shop, product:job.product, roomTone:job.roomTone, followup:job.followup };
   let response:Response;
   try {
     const headers:Record<string,string>={Authorization:"Bearer "+token,"Content-Type":"application/json","Idempotency-Key":requestId};

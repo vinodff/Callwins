@@ -3,6 +3,7 @@ import { ApiError, field, phoneNumber, record } from "../lib/domain";
 import { recordPropertyFollowUp } from "../lib/property";
 import { readPropertyProject } from "../lib/property-data";
 import { readShopFacts } from "../lib/shop-facts";
+import { readProductFacts } from "../lib/product-facts";
 import { queueCarrierCall } from "../lib/telephony-gateway";
 import { carrierStatuses, type CarrierStatus, type LiveCall, type LiveCallView, type LiveCarrierCharge, type Profile, type Workspace } from "../lib/types";
 import { readCarrierCharge } from "./carrier-charge";
@@ -151,10 +152,13 @@ export async function submitLiveCall(user:LiveOperator, input:Record<string,unkn
     const property=agent.property===undefined ? undefined : readPropertyProject(agent.property);
     if (property===null) throw new ApiError("Update the agent's project details before calling.");
     const shop=agent.useShopFacts ? readShopFacts(state.shop) : undefined;
+    const product=agent.product===undefined ? undefined : readProductFacts(agent.product);
+    if (product===null || (product && (shop || property))) throw new ApiError("Check this agent's approved product answers before calling.");
     if (shop===null || (shop && property)) throw new ApiError("Check this agent's approved business details before calling.");
     if ((whatsapp || visits) && (!process.env.TAALPOST_CALL_ACTIONS_URL || !["English","Hindi","Telugu"].includes(agent.language) ||
        (whatsapp && !whatsAppEnabled(user.id)) || (visits && !property))) throw new ApiError("Set up the selected follow-ups before starting the call.",409);
     jobs.unshift({id,agentId:agent.id,agentName:agent.name,language:agent.language,brief:campaign?.brief ?? agent.brief,name:name!,phone:phone!,callerId,property,shop,
+      ...(product ? {product} : {}),...(agent.roomTone===true ? {roomTone:true} : {}),
       ...(campaign ? {campaignId:campaign.id,campaignName:campaign.name} : {}),
       ...((whatsapp || visits) ? {followup:{whatsapp,visits,expires:Date.now()+18*60_000}} : {}),
       createdAt:new Date().toISOString(),status:"submitting",duration:0,transcript:[],dispatchLeaseUntil:Date.now()+20000,dispatchAttempt:attempt});
@@ -168,7 +172,7 @@ export async function submitLiveCall(user:LiveOperator, input:Record<string,unkn
     const hosted=gatewayUrl().href===process.env.TAALPOST_GATEWAY_PUBLIC_URL?.replace(/\/$/,"")+"/api/voice/jobs";
     const resultToken=hosted && requestIdPattern.test(user.id)
       ? signAction("hosted-result",{owner:user.id,id:call.id,phone:call.phone,agentId:call.agentId,campaignId:campaign?.id}) : undefined;
-    const result=await queueCarrierCall({requestId:gatewayKey(user.id,call.id),resultToken,agentId:call.agentId,language:call.language,brief:call.brief,contactName:call.name,phone:call.phone,callerId:call.callerId,property:call.property,shop:call.shop,followup},send);
+    const result=await queueCarrierCall({requestId:gatewayKey(user.id,call.id),resultToken,agentId:call.agentId,language:call.language,brief:call.brief,contactName:call.name,phone:call.phone,callerId:call.callerId,property:call.property,shop:call.shop,product:call.product,roomTone:call.roomTone,followup},send);
     if (!jobIdPattern.test(result.id)) throw new ApiError("The carrier returned an invalid job ID.",502);
     receiptId=result.id;
   } catch (error) {
