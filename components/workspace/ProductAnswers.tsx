@@ -4,15 +4,17 @@ import { productTopics, topicKeys, type ProductFacts, type ProductTopic } from "
 import { languages, type Language } from "../../lib/types";
 import { directProductReply, productClosing, productOpening } from "../../lib-live/product-dialogue";
 import { refusalGoodbye } from "../../lib-live/conversation-style";
+import { languageTurn } from "../../lib-live/conversation-controls";
 import type { ChatTurn } from "../../lib-live/speech";
 import styles from "./PropertyWorkspace.module.css";
 
-export function ProductAnswers({value,change}:{value:ProductFacts;change:(product:ProductFacts)=>void}) {
+export function ProductAnswers({value,change,startingLanguage}:{value:ProductFacts;change:(product:ProductFacts)=>void;startingLanguage:Language}) {
   const [topic,setTopic]=useState<ProductTopic>("website");
   const [question,setQuestion]=useState("");
   const [history,setHistory]=useState<ChatTurn[]>([]);
   const [needsModel,setNeedsModel]=useState(false);
   const [ended,setEnded]=useState(false);
+  const [previewLanguage,setPreviewLanguage]=useState(startingLanguage);
   const count=topicKeys.filter(key=>value.answers[key]?.trim()).length;
   function update(key:ProductTopic,answer:string) {
     change({...value,answers:{...value.answers,[key]:answer}});
@@ -20,15 +22,16 @@ export function ProductAnswers({value,change}:{value:ProductFacts;change:(produc
   function preview() {
     if (ended || !question.trim()) return;
     const turns:ChatTurn[]=[...history.slice(-18),{role:"user",content:question.trim()}];
-    const opening:ChatTurn={role:"assistant",content:productOpening(value.language,value)};
-    const closing=refusalGoodbye(value.language,question) || productClosing(value.language,question,history.at(-1)?.content ?? opening.content);
-    const reply=closing || directProductReply(value.language,value,[opening,...turns]);
+    const opening:ChatTurn={role:"assistant",content:productOpening(startingLanguage,value)};
+    const active=previewLanguage;
+    const turn=languageTurn(active,question);
+    const closing=refusalGoodbye(active,question) || productClosing(active,turn.question,history.at(-1)?.content ?? opening.content);
+    const reply=closing || turn.ack || directProductReply(active,value,[opening,...turns]);
+    setPreviewLanguage(turn.language);
     setEnded(!!closing);
     setNeedsModel(!reply);
-    if (reply) {
-      setHistory([...turns,{role:"assistant",content:reply}]);
-      setQuestion("");
-    }
+    setHistory(reply ? [...turns,{role:"assistant",content:reply}] : turns);
+    setQuestion("");
   }
   return <fieldset className={styles.projectFields}>
     <legend>Product answers · {count} filled in</legend>
@@ -36,9 +39,11 @@ export function ProductAnswers({value,change}:{value:ProductFacts;change:(produc
     <label>Product name<input required maxLength={80} value={value.name} onChange={e=>change({...value,name:e.target.value})}/></label>
     <label>Answer language<select value={value.language} onChange={e=>change({...value,language:e.target.value as Language})}>{languages.map(l=><option key={l}>{l}</option>)}</select></label>
     {["Telugu","English","Hindi"].includes(value.language) && <>
+      <label>Spoken assistant name (optional)<input maxLength={48} value={value.spokenName ?? ""} onChange={e=>change({...value,spokenName:e.target.value})}/></label>
+      <p className="bd-form-note">Use the name callers should hear, spelled as you want it pronounced. Leave blank to identify the AI by product only.</p>
       <label>Reason for calling (optional)<input maxLength={120} value={value.callReason ?? ""} onChange={e=>change({...value,callReason:e.target.value})}/></label>
       <p className="bd-form-note">Write one short sentence in {value.language}. The agent adds its AI introduction and asks if now is a good time.</p>
-      {value.name.trim() && <p className="bd-form-note"><b>Opening</b> · {productOpening(value.language,value)}</p>}
+      {value.name.trim() && <p className="bd-form-note"><b>Opening</b> · {productOpening(startingLanguage,value)}</p>}
     </>}
     <label>What the product does<textarea required maxLength={360} rows={3} value={value.answers.overview ?? ""} onChange={e=>update("overview",e.target.value)}/></label>
     <label>Answer topic<select value={topic} onChange={e=>setTopic(e.target.value as ProductTopic)}>
@@ -48,16 +53,16 @@ export function ProductAnswers({value,change}:{value:ProductFacts;change:(produc
     <p className="bd-form-note">Switch topics to add more answers. Save the agent to apply all edits. Review any new prices or setup steps here when your website changes.</p>
     <details>
       <summary>Try a question without calling</summary>
-      <p className="bd-form-note">Preview instant answers in {value.language}. Follow-up questions use this chat. No audio or AI requests are sent.</p>
+      <p className="bd-form-note">Preview instant answers in {previewLanguage}. Follow-up questions use this chat. No audio or AI requests are sent.</p>
       <div aria-live="polite">
         {history.map((turn,index)=><p className="bd-form-note" key={index}><b>{turn.role==="user" ? "You" : "Agent"}</b> · {turn.content}</p>)}
-        {needsModel && <p className="bd-form-note">No instant match. On a live call the AI will check for a relevant saved answer.</p>}
+        {needsModel && <p className="bd-form-note">{previewLanguage!==value.language ? "This preview cannot translate saved answers. Live calls can translate a matching answer." : "No instant match. On a live call the AI will check for a relevant saved answer."}</p>}
         {ended && <p className="bd-form-note">Call ended. Reset chat to try another conversation.</p>}
       </div>
       <label>Test question<input maxLength={400} disabled={ended} value={question} onChange={e=>setQuestion(e.target.value)}
         onKeyDown={e=>{if (e.key==="Enter" && !e.nativeEvent.isComposing) {e.preventDefault();preview();}}}/></label>
       <div className="bd-actions">
-        <button type="button" className="bd-textlink" onClick={()=>{setHistory([]);setQuestion("");setNeedsModel(false);setEnded(false);}}>Reset chat</button>
+        <button type="button" className="bd-textlink" onClick={()=>{setHistory([]);setQuestion("");setNeedsModel(false);setEnded(false);setPreviewLanguage(startingLanguage);}}>Reset chat</button>
         <button type="button" className="bd-btn bd-secondary" disabled={ended || !question.trim() || !value.answers.overview?.trim()} onClick={preview}>Test answer</button>
       </div>
     </details>

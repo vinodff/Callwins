@@ -42,7 +42,7 @@ const noNetwork:typeof fetch=async()=>{throw new Error("Unexpected network reque
 const json=(body:unknown)=>Response.json(body);
 
 test("live requests use saved product answers and room tone, including the campaign path",async()=>{
-  const product={language:"Telugu",name:"Sample",answers:{overview:"Approved response",website:"example dot test"}};
+  const product={language:"Telugu",name:"Sample",spokenName:"మేరా",answers:{overview:"Approved response",website:"example dot test"}};
   for (const campaign of [undefined,{id:randomUUID(),name:"List",brief:"Personalized brief"}]) {
     const {input,update,read}=fixtures();
     await update(state=>{

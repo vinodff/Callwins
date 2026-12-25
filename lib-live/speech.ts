@@ -32,7 +32,7 @@ export interface RecognitionStream {
   close():void;
 }
 export interface SpeechProvider {
-  openRecognition(language:Language, callbacks:RecognitionCallbacks):RecognitionStream;
+  openRecognition(language:Language, callbacks:RecognitionCallbacks,profile?:"product"):RecognitionStream;
   reply(input:{language:Language; brief:string; history:ChatTurn[]; context?:SpeakingContext}, signal:AbortSignal):Promise<string>;
   synthesize(text:string, language:Language, signal:AbortSignal,style?:"conversational"):AsyncIterable<Buffer>;
   review?(transcript:{speaker:"Agent" | "Contact";text:string}[], context?:ReviewContext):Promise<LiveCallReview>;
@@ -55,12 +55,15 @@ function toBuffer(raw:RawData) {
   if (Array.isArray(raw)) return Buffer.concat(raw);
   return Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
 }
-function recognition(key:string, language:Language, callbacks:RecognitionCallbacks, openSocket:OpenSocket):RecognitionStream {
+function recognition(key:string, language:Language, callbacks:RecognitionCallbacks, openSocket:OpenSocket,profile?:"product"):RecognitionStream {
   const url=new URL(recognitionUrl);
   url.search=new URLSearchParams({
     model:"saaras:v4",language_code:localeFor(language),mode:"transcribe",
     encoding:"mulaw",sample_rate:"8000",stream_type:"fast",endpointing:"vad",
   }).toString();
+  // Telugu product calls handle incomplete turns and split thank-yous in
+  // the gateway. Bound the end-of-speech wait without acting on partial text.
+  if (profile==="product" && language==="Telugu") url.searchParams.set("silence_duration_ms","650");
   const socket=openSocket(url,{headers:{"Api-Subscription-Key":key},handshakeTimeout:8000,maxPayload:262144,perMessageDeflate:false});
   let ended=false;
   let ready=false;
@@ -142,8 +145,8 @@ export function createSpeechProvider(transports:Transports={}):SpeechProvider {
   const send=transports.fetch ?? fetch;
   const openSocket=transports.openSocket ?? ((url,options)=>new WebSocket(url,options));
   return {
-    openRecognition(language,callbacks) {
-      return recognition(required(env.SARVAM_API_KEY,"SARVAM_API_KEY"),language,callbacks,openSocket);
+    openRecognition(language,callbacks,profile) {
+      return recognition(required(env.SARVAM_API_KEY,"SARVAM_API_KEY"),language,callbacks,openSocket,profile);
     },
     async reply({language,brief,history,context},signal) {
       signal.throwIfAborted();

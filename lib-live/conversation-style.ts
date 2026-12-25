@@ -14,19 +14,62 @@ export function openingLine(language:Language,project?:string) {
   return openings[language](project?.replace(/\s+/g," ").trim());
 }
 
-const languageRequests: [Language,RegExp][] = [
-  ["Telugu", /(?:केवल|सिर्फ) तेलुगु आती है|तेलुगु में बात क(?:रें|ीजिए|रनी है)|తెలుగులో మాట్లాడండి|తెలుగు మాత్రమే వచ్చు/u],
-  ["Hindi", /(?:केवल|सिर्फ) हिंदी आती है|हिंदी में बात क(?:रें|ीजिए|रनी है)|హిందీలో మాట్లాడండి|హిందీ మాత్రమే వచ్చు/u],
-  ["English", /(?:केवल|सिर्फ) अंग्रेज़ी आती है|अंग्रेज़ी में बात क(?:रें|ीजिए|रनी है)|ఇంగ్లీష్‌లో మాట్లాడండి|ఇంగ్లీష్ మాత్రమే వచ్చు/u],
+const spokenLanguages: [Language,RegExp][] = [
+  ["Telugu", /^(?:తెలుగ[ుే]|తెల్గు|telugu|telgu|तेलुगु|तेलुगू)$/u],
+  ["Hindi", /^(?:హిందీ|హింది|hindi|हिंदी|हिन्दी)$/u],
+  ["English", /^(?:ఇంగ్లీష్|ఇంగ్లిష్|ఇంగ్లీషు|english|अंग्रेज़ी|अंग्रेजी|इंग्लिश)$/u],
 ];
 
-export function readCallLanguageRequest(text:string) {
-  const phrase=text.normalize("NFC").trim();
-  const direct=/^(?:(?:could|can|would) you |i only |i know only |please )?(?:speak |know |switch to )?(telugu|hindi|english)(?: please)?[?!. ]*$/iu.exec(phrase)?.[1]?.toLowerCase();
-  for (const [language,pattern] of languageRequests) {
-    if (direct===language.toLowerCase()) return {language,continuation:""};
-    const match=pattern.exec(phrase);
-    if (match) return {language,continuation:phrase.slice(match.index+match[0].length).replace(/^[\p{P}\s]+/u,"")};
+// Match the intent independently of the language name and script. An @ is a
+// recognized language token, never a literal character from the transcript.
+const politeWord=/^(?:please|pls|sir|madam|andi|అండి|అండీ|సార్|సర్|మేడమ్|మేడం|ప్లీజ్|ప్లీస్|ఒక్కసారి|ఒకసారి|जी|प्लीज|कृपया)$/u;
+const standalone=/^@(?: @)*(?: (?:లోనే|లో|lo|lone|mein|में|only))?$/u;
+const englishRequest=/^(?:(?:can|could|would|will) (?:you|we) )?(?:speak(?: to me)?|talk(?: to me)?|switch to|continue in|tell me in|explain in|answer in|respond in|know|i only (?:know|speak|understand)|i (?:know|speak|understand) only)(?: in)? @(?: @)*$/u;
+const teluguRequest=/^(?:(?:మీరు|meeru|miru|నాకు|naaku|naku) )?@(?: @)*(?: (?:లోనే|లో|lo|lone))?(?: మాత్రమే)? (?:మాట్లాడండి|మాటాడండి|మాట్లాడవా|మాట్లాడండి ప్లీజ్|మాట్లాడుకుందామా|మాట్లాడండీ|మాట్లాడు|మాట్లాడదాం|మాట్లాడగలరా|మాట్లాడతారా|మాట్లాడొచ్చా|చెప్పండి|చెప్పండీ|చెప్పు|చెప్తారా|చెప్పగలరా|వచ్చు|తెలుసు|speak చేయండి|maa?tlaa?d(?:andi|u|agalara)|chepp?andi|cheppu|cheppagalara|matrame (?:vachu|vachchu))$/u;
+const teluguQuestion=/^(?:(?:మీకు )?@ (?:వచ్చా|వస్తుందా|తెలుసా)|(?:మాట్లాడండి|చెప్పండి) @)$/u;
+const hindiRequest=/^(?:(?:मुझे|क्या आप|आप|mujhe|aap) )?(?:(?:सिर्फ|केवल) @ आती है|@(?: @)* (?:में|me|mein) (?:बात (?:करें|कीजिए|करनी है|कर सकते हैं)|बोलिए|बोलो|बताइए|bolo|boliye|baat (?:karo|kijiye)))$/u;
+const rejectedLanguage=/^(?:(?:(?:मुझे|నాకు|naaku|mujhe) )?@ (?:నాకు )?(?:కాదు|వద్దు|రాదు|అర్థం కాదు|అర్ధం కాదు|vaddu|kaadu|raadu|नहीं(?: आती है)?|nahi(?: aati hai)?)|i (?:don t|do not) (?:know|understand|speak) @)(?= |$)/u;
+const maxDirectiveWords=16;
+
+/** Identify a spoken language directive and retain the caller's question verbatim. */
+export function readCallLanguageRequest(input:string):{language:Language;continuation:string}|undefined {
+  const text=input.normalize("NFC");
+  const words=Array.from(text.matchAll(/[\p{L}\p{M}\p{N}\u200c\u200d]+/gu),match=>{
+    const token=match[0].replace(/[\u200c\u200d]/gu,"").toLowerCase();
+    const name=token.replace(/(?:లోనే|లో|lone|lo|में)$/u,"");
+    const language=spokenLanguages.find(([,pattern])=>pattern.test(name))?.[0];
+    return {token:language ? "@" : token,language,start:match.index,end:match.index+match[0].length};
+  });
+  if (!words.some(w=>w.language)) return;
+  // "హిందీ వద్దు, తెలుగులో చెప్పండి, ధర ఎంత?" rejects one language and
+  // requests the next. Keep only the question as conversational context.
+  const rejected=rejectedLanguage.exec(words.slice(0,maxDirectiveWords).map(w=>w.token).join(" "));
+  const first=rejected ? rejected[0].split(" ").length : /^no,\s+/iu.test(text) ? 1 : 0;
+  // Only parse bounded commands at the edges of a turn. A language mentioned
+  // inside a question ("Does it support Telugu?") is not a preference.
+  for (let size=Math.min(maxDirectiveWords,words.length-first);size>0;size--) {
+    for (const start of size===words.length-first ? [first] : [first,words.length-size]) {
+      const end=start+size;
+      const span=words.slice(start,end);
+      const language=span.find(w=>w.language)?.language;
+      if (!language || span.some(w=>w.language && w.language!==language)) continue;
+      const before=text.slice(words[first].start,words[start].start).trim();
+      const after=text.slice(words[end-1].end);
+      const remainder=after.replace(/^[\p{P}\s]+/u,"");
+      if (before && !/(?:[?!।.,]|పేరు|[ఏే]ంటి|ఎంత|ఎలా|ఎవరు)$/u.test(before)) continue;
+      if (/^(?:అని|వద్దు|కాదు|రాదు|not|or|instead|मत|नहीं|या)(?:[\p{P}\s]|$)/iu.test(remainder)) continue;
+      const phrase=span.map(w=>w.token).filter(word=>!politeWord.test(word)).join(" ")
+        .replace(/^(?:(?:hello|హలో|ఓకే|okay|సరే|ok) )+/u,"");
+      if (standalone.test(phrase)) {
+        if (before) continue;
+        const explicit=phrase.includes("@ @") || /(?:లోనే|లో|lone|lo|में)$/iu.test(span[0].language ? text.slice(span[0].start,span[0].end) : "") || size>1;
+        const question=/^(?:(?:మీ|నీ) *(?:పేర|నేమ్)|ఎవర|ధర|ప్రైస్|ఎంత|ఎలా|who |how |what |आपका नाम)/iu.test(remainder);
+        if (remainder && (!explicit || (!question && !/^\s*[,!?।.]/u.test(after)) || words[end]?.language)) continue;
+      } else if (englishRequest.test(phrase)) {
+        if (remainder && !/^\s*[,!?।.]/u.test(after) && !/^(?:who|what|when|why|how|where|can|does|is|do)\b/iu.test(remainder)) continue;
+      } else if (!teluguRequest.test(phrase) && !teluguQuestion.test(phrase) && !hindiRequest.test(phrase)) continue;
+      return {language,continuation:before || remainder};
+    }
   }
 }
 
@@ -71,7 +114,11 @@ const goodbyes:Record<Language,string> = {
 };
 
 export function refusalGoodbye(language:Language, transcript:string) {
-  const clauses=transcript.normalize("NFC").toLowerCase().replace(/['’\u200c\u200d]/gu,"").split(/[.!?।]+/u);
+  // Gateway, reconnect checks and rehearsal must agree about a refusal even
+  // when ASR put the language directive and opt-out in the same clause.
+  const rest=readCallLanguageRequest(transcript)?.continuation;
+  const utterance=rest ? transcript+"."+rest : transcript;
+  const clauses=utterance.normalize("NFC").toLowerCase().replace(/['’\u200c\u200d]/gu,"").split(/[.!?।]+/u);
   if (clauses.some(clause=>{
     const phrase=clause.replace(/[\p{P}\s]+/gu," ").trim();
     return Object.values(refusals).some(refusal=>refusal.test(phrase));
@@ -83,6 +130,18 @@ export function languageSwitchLine(language:Language) {
   if (language==="Hindi") return "ठीक है, हिंदी में बात करते हैं। आप क्या जानना चाहेंगे?";
   return "Of course. What would you like to know?";
 }
+
+const preferenceLines:Record<Language,string>={
+  Telugu:"అలాగే అండి, తెలుగులోనే మాట్లాడుతాను. చెప్పండి.",
+  Hindi:"जी, हिंदी में ही बात करते हैं। बताइए।",
+  English:"Sure, we can keep speaking in English. Go ahead.",
+  Tamil:"சரிங்க, தமிழிலேயே பேசலாம். சொல்லுங்க.",
+  Kannada:"ಸರಿ, ಕನ್ನಡದಲ್ಲೇ ಮಾತಾಡೋಣ. ಹೇಳಿ.",
+  Malayalam:"ശരി, മലയാളത്തിൽ തന്നെ സംസാരിക്കാം. പറയൂ.",
+  Marathi:"हो, मराठीतच बोलूया. सांगा.",
+};
+
+export function languagePreferenceLine(language:Language) { return preferenceLines[language]; }
 
 const examples:Partial<Record<Language,string>> = {
   Telugu: `Talk like a young, helpful Telugu speaker on a quick phone call. Use Telugu script with natural English tech words like లింక్, లాగిన్ and బడ్జెట్. Use short spoken clauses like "ఫోన్‌లోనా? అయితే యాప్ అక్కర్లేదు." Say "ఓపెన్ చేయండి" instead of "తెరవండి", "ఒక్కసారి చెక్ చేయండి" instead of "నిర్ధారించుకోండి". Use మీరు and occasional అండి. Avoid fake hesitation, forced slang, bro, sir, and repeated greetings. Treat "ఓకే, అర్థమైంది" as an acknowledgment and "థ్యాంక్యూ, బై" as a close. Examples of register, not a script:

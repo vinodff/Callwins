@@ -18,9 +18,11 @@ test("an owner can edit product topics, rehearse device follow-ups and turn room
   await player.evaluate(async (audio:HTMLAudioElement)=>{await audio.play();audio.pause();});
   await editor.getByLabel(/Use product answers/).check();
   await editor.getByLabel("Product name").fill("Example");
+  const spokenName=editor.getByLabel("Spoken assistant name (optional)");
+  await spokenName.fill("మేరా");
   const reason=editor.getByLabel(/Reason for calling/);
   await reason.fill("ప్రాక్టీస్ గురించి చెప్పాలని కాల్ చేశా.");
-  await expect(editor.getByText(/Opening.*Example ఏఐ.*ప్రాక్టీస్ గురించి.*మాట్లాడొచ్చా/)).toBeVisible();
+  await expect(editor.getByText(/Opening.*మేరా.*Example ఏఐ.*ప్రాక్టీస్ గురించి.*మాట్లాడొచ్చా/)).toBeVisible();
   await editor.getByLabel("What the product does").fill("ప్రాక్టీస్ చేయొచ్చు.");
   const website=editor.getByRole("textbox",{name:"Website and how to find it"});
   await website.fill("ఎగ్జాంపుల్ డాట్ టెస్ట్.");
@@ -49,10 +51,12 @@ test("an owner can edit product topics, rehearse device follow-ups and turn room
   await question.fill("Windows");
   await editor.getByRole("button",{name:"Test answer"}).click();
   await expect(editor.locator("p").filter({hasText:"సెటప్ ఫైల్"})).toBeVisible();
-  for (const line of ["నాకు ఎంసీక్యూ టెస్ట్ ఉంది", "ఓకే నైస్ అంటే మొబైల్లో యూస్ చేయొచ్చా ఇప్పుడు?"]) {
+  for (const line of ["నాకు ఎంసీక్యూ టెస్ట్ ఉంది", "తెలుగు తెలుగు.", "తెలుగులో చెప్పండి, మీ పేరేంటి?", "ఓకే నైస్ అంటే మొబైల్లో యూస్ చేయొచ్చా ఇప్పుడు?"]) {
     await question.fill(line);
     await question.press("Enter");
   }
+  await expect(editor.getByText(/తెలుగులోనే/)).toBeVisible();
+  await expect(editor.getByText(/నా పేరు మేరా/)).toBeVisible();
   await expect(editor.locator("p").filter({hasText:"డెస్క్‌టాప్ యాప్ కావాలి"})).toBeVisible();
   await question.fill("ఓకే ఓకే నైస్ థ్యాంక్ యూ అండి.");
   await question.press("Enter");
@@ -60,6 +64,15 @@ test("an owner can edit product topics, rehearse device follow-ups and turn room
   await expect(question).toBeDisabled();
   await editor.getByRole("button",{name:"Reset chat"}).click();
   await expect(question).toBeEnabled();
+  await question.fill("Speak English, what is your name?");
+  await question.press("Enter");
+  await expect(editor.getByText(/My name’s మేరా/)).toBeVisible();
+  await question.fill("What is the price?");
+  await question.press("Enter");
+  await expect(editor.getByText(/cannot translate saved answers/)).toBeVisible();
+  await expect(editor.locator("p").filter({hasText:"What is the price?"})).toBeVisible();
+  await editor.getByRole("button",{name:"Reset chat"}).click();
+  await expect(editor.getByText(/Preview instant answers in Telugu/)).toBeVisible();
   await editor.getByRole("button",{name:"Create agent"}).click();
   await expect(editor).toBeHidden();
   await page.reload();
@@ -68,6 +81,7 @@ test("an owner can edit product topics, rehearse device follow-ups and turn room
   await expect(editor.getByRole("combobox",{name:"Background volume"})).toHaveValue("clear");
   await expect(website).toHaveValue("ఎగ్జాంపుల్ డాట్ టెస్ట్.");
   await expect(reason).toHaveValue("ప్రాక్టీస్ గురించి చెప్పాలని కాల్ చేశా.");
+  await expect(spokenName).toHaveValue("మేరా");
   await room.uncheck();
   await expect(player).toHaveCount(0);
   await editor.getByRole("button",{name:"Save changes"}).click();

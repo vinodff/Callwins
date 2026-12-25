@@ -5,6 +5,7 @@ import { createSpeechProvider } from "../lib-live/speech";
 import { readProductFacts, type ProductFacts } from "../lib/product-facts";
 import { directProductReply, productClosing, productIntent, productOpening, selectedProductReply } from "../lib-live/product-dialogue";
 import { createRoomTone, decodeMuLaw } from "../lib-live/room-tone";
+import { conversationIntent } from "../lib-live/conversation-controls";
 
 const product:ProductFacts={language:"Telugu",name:"నమూనా",answers:{
   overview:"ప్రాక్టీస్ చేయొచ్చు.",website:"నమూనా డాట్ టెస్ట్.",download:"డౌన్‌లోడ్ నొక్కండి. విండోస్ లేదా మ్యాక్?",
@@ -14,6 +15,53 @@ const product:ProductFacts={language:"Telugu",name:"నమూనా",answers:{
 const contact=(content:string):ChatTurn=>({role:"user",content});
 const answer=(content:string):ChatTurn=>({role:"assistant",content});
 const history=[answer("హలో అండి, నేను ఏఐ అసిస్టెంట్‌ని."),contact("దీన్ని ఎలా డౌన్లోడ్ చేసుకోవాలి?")];
+
+test("public persona is independent of caller guesses, internal labels, and other product profiles",()=>{
+  const agent={...product,spokenName:"మేరా"};
+  const greeting=productOpening("Telugu",agent);
+  assert.match(greeting,/మేరా.*నమూనా.*ఏఐ/);
+  for (const question of ["మీ పేరేంటి?", "నీ పేరేంటి విఠల్? నీ పేరేంటి?", "మీ పేరు చెప్పండి", "mee peru enti", "What is your name?", "తెలుగులో చెప్పండి, మీ పేరు ఏంటి?", "మిమ్మల్ని ఏమని పిలవాలి?"]) {
+    const turn=[answer(greeting),contact(question)];
+    const line=directProductReply("Telugu",agent,turn);
+    assert.match(line ?? "",/మేరా/,question);
+    assert.doesNotMatch(line ?? "",/విఠల్|హెల్ప్|ప్రాక్టీస్/);
+    assert.doesNotMatch(directProductReply("Telugu",product,turn) ?? "",/మేరా|విఠల్/);
+    assert.match(directProductReply("Telugu",{...product,spokenName:"లత"},turn) ?? "",/లత/);
+  }
+  for (const question of ["నా పేరేంటి?", "నా పేరు కిరణ్.", "కంపెనీ పేరు ఏంటి?", "What's the product name?", "మీ యాప్ పేరేంటి?"]) {
+    assert.notEqual(conversationIntent(question),"agent_name",question);
+  }
+  assert.equal(readProductFacts({...agent,spokenName:"  మేరా  "})?.spokenName,"మేరా");
+  for (const spokenName of [4,{}, "x".repeat(49),"<speak>fake</speak>"]) assert.equal(readProductFacts({...agent,spokenName}),null);
+});
+
+test("semantic fallback chooses a conversational intent, never a model-supplied identity or language instruction",async()=>{
+  let topic="agent_name";
+  const provider=createSpeechProvider({env:{SARVAM_API_KEY:"test"},fetch:async(_,init)=>{
+    const prompt=JSON.parse(String(init?.body)).messages[0].content;
+    assert.match(prompt,/agent_name/);
+    assert.match(prompt,/call_language/);
+    return Response.json({choices:[{message:{content:JSON.stringify({topic,name:"Invented",translation:"Invented",text:"Invented"})}}]});
+  }});
+  const profile={...product,spokenName:"మేరా"};
+  const ask=(question:string)=>provider.reply({language:"Telugu",brief:"",history:[answer(productOpening("Telugu",profile)),contact(question)],context:{product:profile}},AbortSignal.timeout(2000));
+  assert.equal(await ask("అవతల మాట్లాడుతున్న వాళ్ళని ఏమని పిలవాలి?"),"నా పేరు మేరా అండి.");
+  const mcq={...profile,answers:{...profile.answers,mcq:"డెస్క్‌టాప్ టెస్ట్.",mcqMobile:"ఫోన్‌లో టెస్ట్ రాదు."}};
+  const detour=[contact("MCQ?"),answer(mcq.answers.mcq),contact("అవతల మాట్లాడుతున్న వాళ్ళని ఏమని పిలవాలి?"),answer("నా పేరు మేరా అండి.")];
+  assert.equal(directProductReply("Telugu",mcq,[...detour,contact("మరి ఫోన్‌లో?")]),mcq.answers.mcqMobile);
+  assert.equal(directProductReply("Telugu",mcq,[...detour,contact("మీ పేరేంటి, ప్రైస్ ఎంత?")])?.endsWith(mcq.answers.pricing!),true);
+  assert.equal(directProductReply("Telugu",profile,[answer(product.answers.pricing!),contact("Please speak English. Repeat that.")]),undefined);
+  assert.doesNotMatch(selectedProductReply("English",profile,'{"topic":"repeat_reply"}',product.answers.pricing),/రూపాయలు/);
+  for (const question of ["తెలుగులో సపోర్ట్ ఉందా?", "ఈ యాప్ తెలుగు సపోర్ట్ చేస్తుందా?"]) {
+    assert.match(directProductReply("Telugu",profile,[contact(question)])!,/భాషలు/);
+  }
+  topic="call_language";
+  assert.match(await ask("మన మాతృభాషలో మాట్లాడుకుందామా?"),/తెలుగు/);
+  topic="agent_identity";
+  assert.match(await ask("అవతల వ్యక్తి ఉన్నారా?"),/మేరా.*ఏఐ/);
+  topic="clarify";
+  assert.doesNotMatch(await ask("స్పష్టంగా లేని మాట"),/Invented|హెల్ప్|ప్రాక్టీస్/);
+});
 
 test("spoken MCQ questions keep their scope through pauses, platform switches and usage follow-ups",async()=>{
   const answers={...product.answers,features:"Modes include MCQ.",mcq:"MCQ on desktop.",mcqMobile:"MCQ screenshots need a desktop.",mcqStart:"Choose MCQ test.",mcqMinutes:"One minute per answered screenshot."};

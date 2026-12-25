@@ -5,10 +5,11 @@ import { readPropertyProject } from "../lib/property-data";
 import { readShopFacts } from "../lib/shop-facts";
 import { readProductFacts, type ProductFacts } from "../lib/product-facts";
 import { createRoomTone } from "./room-tone";
-import { attentionCue, hesitationCue, listenerCue, productClosing, productOpening, productSignOff, teluguIdentity } from "./product-dialogue";
+import { attentionCue, hesitationCue, listenerCue, productClosing, productOpening, productSignOff } from "./product-dialogue";
+import { identityLine, languageTurn } from "./conversation-controls";
 import { isRoomTone, languages, type Language, type PropertyProject, type RoomTone, type ShopFacts } from "../lib/types";
 import { callbackRunner, createCallFollowupDialogue, readCallFollowupGrant, type CallFollowupGrant, type RunCallFollowup } from "./call-followup";
-import { languageSwitchLine, openingLine, readCallLanguageRequest, refusalGoodbye, repeatLine, unheardGoodbye } from "./conversation-style";
+import { openingLine, refusalGoodbye, repeatLine, unheardGoodbye } from "./conversation-style";
 import { shopOpeningLine } from "./shop-dialogue";
 import { type SpeechProvider } from "./speech";
 
@@ -191,7 +192,7 @@ export function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, app
     goodbyeTimer=setTimeout(finishGoodbye,8_000);
     void speak(text);
   }
-  async function speak(initial?: string, continuation?:string) {
+  async function speak(initial?: string, continuation?:string, acknowledgment?:string) {
     if (closed) return;
     const controller = new AbortController();
     generation=controller;
@@ -201,9 +202,9 @@ export function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, app
       const reply=!initial ? followup?.(continuation ?? turns.at(-1)?.text ?? "",signal) : undefined;
       const actionReply=reply instanceof Promise ? await reply : reply;
       if (closed || signal.aborted) return;
-      const answer=initial || actionReply?.text || await speech.reply({language,brief:input.brief,history:turns.map((t,index)=>({role:t.speaker==="Agent" ? "assistant" : "user",content:index===turns.length-1 ? continuation ?? t.text : t.text})),context},signal);
+      const answer=initial || actionReply?.text || acknowledgment || await speech.reply({language,brief:input.brief,history:turns.map((t,index)=>({role:t.speaker==="Agent" ? "assistant" : "user",content:index===turns.length-1 ? continuation ?? t.text : t.text})),context},signal);
       if (closed || signal.aborted) return;
-      const identity=!initial && !introduced && language==="Telugu" && input.product ? teluguIdentity(input.product) : "";
+      const identity=!initial && !introduced && input.product ? identityLine(language,input.product) : undefined;
       const text=identity && !answer.includes(identity) ? identity+" "+answer : answer;
       if (!text.trim() || text.length>8000) throw Error("Invalid speech response");
       let sent=0;
@@ -283,11 +284,12 @@ export function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, app
               add({speaker:"Contact",text});
               const trailingThanks=pendingThanks && (listenerCue(text) || hesitation) ? pendingThanks : undefined;
               pendingThanks=undefined;
+              const turn=languageTurn(language,text,enabledLanguages);
               const goodbye=refusalGoodbye(language,text) || (input.product &&
-                productClosing(language,text,introduced ? turns.findLast(turn=>turn.speaker==="Agent")?.text : greeting())) || trailingThanks;
+                productClosing(language,turn.question,introduced ? turns.findLast(turn=>turn.speaker==="Agent")?.text : greeting())) || trailingThanks;
               // Recognition can split "thank you" and "but what about ...".
               // Fresh speech cancels this pause before we commit to hanging up.
-              if (goodbye && input.product && (trailingThanks || productSignOff(text)==="thanks")) {
+              if (goodbye && input.product && (trailingThanks || productSignOff(turn.question)==="thanks")) {
                 pendingThanks=goodbye;
                 repeatTimer=setTimeout(()=>sayGoodbye(goodbye),600);
                 return;
@@ -304,24 +306,22 @@ export function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, app
                 return;
               }
               promptedAfterPause=false;
-              const preference=readCallLanguageRequest(text);
-              if (preference && preference.language!==language && (!enabledLanguages || enabledLanguages.includes(preference.language))) {
+              if (turn.language!==language) {
                 recognitionVersion++;
                 recognizer?.close();
-                language=preference.language;
+                language=turn.language;
                 followup=actionDialogue();
                 recognizer=openRecognition(recognitionVersion);
-                if (!introduced) void speak(greeting());
-                else if (preference.continuation) void speak(undefined,preference.continuation);
-                else void speak(languageSwitchLine(language));
-                return;
               }
-              void speak();
+              // A preference is a real turn even if the recognizer is already
+              // in that language. Consume pending confirmations, keep raw history.
+              if (turn.ack && !introduced && !input.product) void speak(greeting());
+              else void speak(undefined,turn.ack ? "" : turn.question,turn.ack);
             }
             catch {end(true);}
           },
           onError:() => {if (version===recognitionVersion && !goodbyeTimer) end(true);},
-        });
+        },input.product ? "product" : undefined);
         recognizer=openRecognition(recognitionVersion);
         startOffice();
         void speak(greeting());

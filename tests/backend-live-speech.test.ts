@@ -57,6 +57,18 @@ test("Saaras v4 queues initial audio, accepts sustained mu-law, emits final utte
   assert.deepEqual(transcript,["నా పేరు అను."]);assert.equal(starts,1);assert.equal(ends,1);
   stream.close();stream.close();assert.equal(socket.messages.at(-1)?.event,"end");assert.equal(errors,0);
 });
+test("only Telugu product recognition opts into the shorter end-of-turn wait",()=>{
+  const waits:(string|null)[]=[];
+  const provider=createSpeechProvider({env,openSocket:url=>{
+    waits.push(url.searchParams.get("silence_duration_ms"));
+    return new MemorySocket() as unknown as WebSocket;
+  }});
+  const callbacks={onTranscript:()=>{},onSpeechStart:()=>{},onError:()=>{}};
+  provider.openRecognition("Telugu",callbacks,"product").close();
+  provider.openRecognition("Telugu",callbacks).close();
+  provider.openRecognition("Hindi",callbacks,"product").close();
+  assert.deepEqual(waits,["650",null,null]);
+});
 test("recognition terminates once on queue overflow or provider error",()=>{
   for (const reason of ["overflow","disconnected","provider"]) {
     const socket=new MemorySocket(),errors:Error[]=[];

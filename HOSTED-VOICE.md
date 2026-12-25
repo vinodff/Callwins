@@ -20,6 +20,17 @@ The Next.js route under `/api/voice` receives Vobiz callbacks and a bidirectiona
 
 ## Product questions on outbound calls
 
+Set **Spoken assistant name** to the public name callers should hear, in the spelling the voice should pronounce. This travels with the saved product profile in both single calls and campaigns. The workspace agent label can contain internal notes, so it stays private. A blank spoken name uses the product's AI identity. Existing call records retain their original profile.
+
+### How a caller turn is handled
+
+1. Keep the recognized words in the transcript. Check refusals in both the original and the question after a language directive. Change recognition only on a supported switch. An explicit request for the current language still gets an acknowledgment. If the turn includes a question, answer it in the requested language.
+2. Handle conversation controls such as a name request, a line check or a repeat separately from product details. Keep prior substantive questions and answers for follow-ups. A carrier playback acknowledgment is required before an answer enters the heard history.
+3. Use a saved answer for clear factual requests. On an ambiguous turn, the selector can return a product topic, a conversational intent or a request for clarification. Render conversational replies locally and ignore names or scripts proposed by the caller or the model. For other languages, the selector can translate a selected fact. The browser rehearsal uses local responses only.
+4. Preserve short backchannels while speech plays. Telugu product calls use a 650 ms end-of-speech silence setting, then wait briefly for a continuation after a fragment or thank-you. Never authorize a follow-up action from the model's selected topic.
+
+Before publishing voice changes, run `npm test`. The offline fixtures in `tests/backend-voice-replay.test.ts` exercise the gateway, playback, repeated requests, language changes, opt-outs and name interruptions during an MCQ follow-up. Keep future examples free of personal caller details. The rehearsal does not measure carrier or microphone quality.
+
 Use the four optional MCQ answer topics for the mode, phone and browser availability, desktop steps and minute usage. Keep device limits in the MCQ answers. Test a sequence such as “Can I use MCQ mode?”, “On a phone?” and “What about Mac?” before saving. A general list of features does not set the caller’s topic. A standalone thank-you gets a short pause in case the caller continues, then one goodbye and hangup after playback. **Reset chat** starts a new rehearsal after a sign-off.
 
 For Telugu, English and Hindi, use **Reason for calling** for one short sentence in the answer language (up to 120 characters). Check the opening shown below the field. The agent identifies itself as AI and asks permission to continue. A brief “హలో” during the opening can pass without cancelling playback. After the opening, a standalone “హలో” checks the line and “చెప్పండి” invites the overview. The agent waits briefly after a fragment like “ఆ” to hear the rest of the sentence. In **Try a question without calling**, test the wording and follow-ups. Audio timing and interruptions need a media test.

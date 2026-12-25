@@ -34,6 +34,8 @@ export const topicKeys=Object.keys(productTopics) as ProductTopic[];
 export type ProductFacts={
   name:string;
   language:Language;
+  /** Public, speakable identity. The internal workspace label can be private. */
+  spokenName?:string;
   callReason?:string;
   answers:Partial<Record<ProductTopic,string>>;
 };
@@ -42,10 +44,14 @@ export type ProductFacts={
 // workspace JSON and at the gateway. Never fetch URLs or execute the answers.
 export function readProductFacts(value:unknown):ProductFacts|null {
   if (!value || typeof value!=="object" || Array.isArray(value)) return null;
-  const {name,language,callReason,answers}=value as Partial<ProductFacts>;
+  const {name,language,spokenName,callReason,answers}=value as Partial<ProductFacts>;
   if (typeof name!=="string" || !name.trim() || name.length>80 || !language || !languages.includes(language) ||
       !answers || typeof answers!=="object" || Array.isArray(answers)) return null;
   const clean:ProductFacts={name:name.trim(),language,answers:{}};
+  if (spokenName!==undefined) {
+    if (typeof spokenName!=="string" || spokenName.length>48 || /[\p{Cc}\p{Cs}<>]/u.test(spokenName)) return null;
+    if (spokenName.trim()) clean.spokenName=spokenName.trim().replace(/\s+/gu," ");
+  }
   if (callReason!==undefined) {
     if (typeof callReason!=="string" || callReason.length>120) return null;
     if (callReason.trim()) clean.callReason=callReason.trim().replace(/\s+/g," ");
