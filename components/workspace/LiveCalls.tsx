@@ -6,7 +6,7 @@ import { api, messageOf } from "./http";
 import { AddRecipient, useCallerIds } from "./Numbers";
 import { Button, duration, InlineLink, Modal, timeStamp } from "./ui";
 
-export type LiveAccess = {enabled:boolean; canManageRecipients:boolean; numbers:string[]; callActions?:{whatsapp:boolean;visits:boolean}};
+export type LiveAccess = {enabled:boolean; canManageRecipients:boolean; fixedRecipient?:boolean; numbers:string[]; callActions?:{whatsapp:boolean;visits:boolean}};
 export const liveStatusLabel:Record<LiveCall["status"],string> = {
   submitting:"Submitting request", unconfirmed:"Receipt unconfirmed", queued:"Queued", ringing:"Ringing",
   connected:"Connected", completed:"Completed", failed:"Failed", "no-answer":"No answer", busy:"Busy",
@@ -21,7 +21,8 @@ export function LiveDial({agent,live,close,onQueued,onNumbersChange,initialConta
   onNumbersChange:(numbers:string[])=>void;
   initialContact?:{name:string;phone:string};
 }) {
-  const {numbers,canManageRecipients} = live;
+  const {numbers} = live;
+  const canManageRecipients=live.canManageRecipients && !live.fixedRecipient;
   const callers = useCallerIds();
   const [phone,setPhone]=useState(initialContact ? (numbers.includes(initialContact.phone) ? initialContact.phone : "") : numbers.length===1 ? numbers[0] : "");
   const [name,setName]=useState(initialContact?.name || "");

@@ -45,9 +45,9 @@ async function request(path: string, method: string, access?: string, data?: unk
     return await fetch(url() + path, { method, headers: { apikey: key, ...(access ? { Authorization: "Bearer " + access } : {}), "Content-Type": "application/json", ...extra }, body: data === undefined ? undefined : JSON.stringify(data), cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10000) });
   } catch { throw new ApiError("Supabase is unavailable. Please try again.", 503); }
 }
-export function remoteAdminRequest(path: string, method: string, data?: unknown) {
+export function remoteAdminRequest(path: string, method: string, data?: unknown, returnRows=false) {
   const {key, access} = adminCredentials();
-  return request(path, method, access, data, undefined, key);
+  return request(path, method, access, data, returnRows ? {Prefer:"return=representation"} : undefined, key);
 }
 export async function remoteOwnerEmail(owner: string): Promise<string | null> {
   const response = await remoteAdminRequest("/auth/v1/admin/users/" + encodeURIComponent(owner), "GET");

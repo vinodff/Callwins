@@ -1,0 +1,231 @@
+import { createHash, randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
+import { upgradeWebSocket, waitUntil } from "@vercel/functions";
+import { remoteAdminUpdate } from "../lib/remote";
+import { hostedResultTarget, saveHostedResult } from "./workspace";
+import { fetchVobizCharge } from "./carrier-charge";
+import { listVobizCallerIds } from "./carrier-numbers";
+import {
+  attachMedia, callbackSignature, configFromEnv, dispatchCall, equal, hangupResult,
+  openStatuses, parseJob, record, RequestError, streamXml, uuid,
+  type Config, type JobInput, type Turn
+} from "./gateway-protocol";
+import { changeJob, expireJobs, readJob, reserveJob, type HostedJob } from "./hosted-store";
+import { createSpeechProvider } from "./speech";
+import { readCallReview } from "./review";
+
+// Leave time for the media handshake and final transcript writes on a 300s function.
+const limitSeconds=240;
+const headers={"Cache-Control":"private, no-store"};
+const json=(body:unknown,status=200)=>Response.json(body,{status,headers});
+const xml=(body:string)=>new Response(body,{headers:{...headers,"Content-Type":"application/xml; charset=utf-8"}});
+const active=(row:HostedJob)=>openStatuses.includes(row.status);
+
+function callback(config:Config,id:string,purpose:string) {
+  return config.origin+"/api/voice/carrier/"+id+"/"+purpose+"?cap="+callbackSignature(config.token,id,purpose);
+}
+
+async function payload(request:Request, form=false):Promise<Record<string,unknown>> {
+  const reader=request.body?.getReader();
+  if (!reader) throw new RequestError(400,"Missing body.");
+  const chunks:Uint8Array[]=[];
+  let size=0;
+  for (;;) {
+    const {done,value}=await reader.read();
+    if (done) break;
+    if ((size+=value.length)>48000) throw new RequestError(413,"Body too large.");
+    chunks.push(value);
+  }
+  const text=Buffer.concat(chunks).toString("utf8");
+  if (form && !request.headers.get("content-type")?.startsWith("application/json")) {
+    return Object.fromEntries(new URLSearchParams(text));
+  }
+  try {return record(JSON.parse(text));}
+  catch {throw new RequestError(400,"Invalid JSON.");}
+}
+
+async function dispatch(config:Config,id:string,input:JobInput) {
+  try {
+    const response=await dispatchCall(config,input,id,(key,purpose)=>callback(config,key,purpose),limitSeconds,fetch);
+    if (response.status>=400 && response.status<500) {
+      const row=await changeJob(id,r=>r.status==="queued" ? {status:"failed",summary:"The carrier rejected the call request."} : undefined);
+      await syncResult(row,config);
+      return;
+    }
+    if (!response.ok) throw new Error("No dispatch confirmation");
+    const {call_uuid:carrier}=record(await response.json());
+    if (typeof carrier==="string" && uuid.test(carrier)) {
+      await changeJob(id,r=>r.carrier ? undefined : {carrier});
+    }
+  } catch {
+    // Only the original reservation can dial, even if the carrier response was lost.
+    await changeJob(id,r=>r.status==="queued" ? {summary:"Waiting for carrier confirmation. Do not redial."} : undefined);
+  }
+}
+
+async function queue(request:Request,config:Config,route:string) {
+  if (process.env.TAALPOST_ENABLE_LIVE_CALLS!=="true") throw new RequestError(403,"Live calling is disabled.");
+  const key=request.headers.get("idempotency-key");
+  if (!key || !uuid.test(key)) throw new RequestError(400,"A UUID Idempotency-Key is required.");
+  const input=parseJob(await payload(request));
+  if (!input || !/^\+91\d{10}$/.test(input.phone) ||
+    route!==(input.followup ? "jobs/actions" : input.property ? "jobs/property" : input.shop ? "jobs/shop" : "jobs")) {
+    throw new RequestError(422,"Invalid call request.");
+  }
+  if (input.followup && !config.runFollowup) throw new RequestError(422,"Follow-ups are unavailable.","followup_unconfigured");
+  if (!config.enabledLanguages?.includes(input.language)) throw new RequestError(422,"Voice unavailable.","voice_unconfigured");
+  const resultToken=request.headers.get("x-callwins-result") ?? undefined;
+  if (resultToken!==undefined && !hostedResultTarget(resultToken,key,input.phone,input.agentId)) {
+    throw new RequestError(403,"Invalid call binding.");
+  }
+  const encoded=JSON.stringify({...input,resultToken});
+  const fingerprint=createHash("sha256").update(JSON.stringify(input)).digest("hex");
+  // A repeat must still return the original receipt during a carrier outage.
+  const existing=await readJob(key,"request_key");
+  if (existing) {
+    if (existing.fingerprint!==fingerprint) throw new RequestError(409,"This request ID is already in use.");
+    return json({id:existing.id},202);
+  }
+  const lines=await listVobizCallerIds(config.authId,config.authToken,fetch);
+  if (!lines.includes(input.callerId || config.from)) throw new RequestError(422,"Line unavailable.","caller_id_unavailable");
+  const job=await reserveJob({id:randomUUID(),input:encoded,fingerprint},key);
+  if (job.created) waitUntil(dispatch(config,job.id,input).catch(()=>console.error("Carrier receipt update failed.")));
+  return json({id:job.id},202);
+}
+
+async function notesFor(row:HostedJob) {
+  const transcript:Turn[]=JSON.parse(row.transcript);
+  if (row.status!=="completed" || !transcript.some(t=>t.speaker==="Contact")) {
+    throw new RequestError(409,"A completed conversation is required.");
+  }
+  if (row.review) return row.review;
+  const review=readCallReview(await createSpeechProvider().review?.(transcript,{property:!!JSON.parse(row.input).property}));
+  if (!review) throw new RequestError(503,"Call notes unavailable.");
+  const saved=await changeJob(row.id,r=>r.review ? undefined : {review});
+  return saved.review;
+}
+
+async function statusFor(row:HostedJob,config:Config) {
+  const {id}=row;
+  let carrierCharge=row.charge ?? undefined;
+  if (!active(row) && row.carrier && !carrierCharge) {
+    const charge=await fetchVobizCharge(config.authId,config.authToken,row.carrier,fetch).catch(()=>undefined);
+    if (charge) {
+      carrierCharge=charge;
+      await changeJob(id,r=>r.charge ? undefined : {charge});
+    }
+  }
+  const duration=row.status==="connected" && row.connected ? Math.floor((Date.now()-row.connected)/1000) : row.duration;
+  return {id,status:row.status,duration,summary:row.summary,transcript:JSON.parse(row.transcript) as Turn[],carrierCharge};
+}
+
+async function report(id:string,config:Config,notes:boolean) {
+  await expireJobs();
+  const row=await readJob(id);
+  if (!row) throw new RequestError(404,"Call not found.");
+  return json(notes ? {review:await notesFor(row)} : await statusFor(row,config));
+}
+
+async function syncResult(row:HostedJob,config:Config) {
+  if (active(row)) return;
+  const input=JSON.parse(row.input);
+  const target=hostedResultTarget(input.resultToken,row.request_key,input.phone,input.agentId);
+  if (!target) return;
+  // Hangup, the last audio frame and the carrier charge can arrive out of order.
+  // These retries only read the existing job and never dispatch a call.
+  for (const pause of [750,3500,8000]) {
+    await delay(pause);
+    try {
+      const latest=await readJob(row.id);
+      if (!latest) return;
+      const result=await statusFor(latest,config);
+      await remoteAdminUpdate(target.owner,state=>saveHostedResult(state,target,row.id,result));
+      if (input.property && latest.status==="completed" && result.transcript.some(t=>t.speaker==="Contact")) {
+        const review=await notesFor(latest);
+        if (review?.property) await remoteAdminUpdate(target.owner,state=>saveHostedResult(state,target,row.id,result,review));
+      }
+      if (!latest.carrier || result.carrierCharge || result.status!=="completed") return;
+    } catch {
+      console.error("Hosted call result sync failed.");
+    }
+  }
+}
+
+async function media(id:string,config:Config) {
+  const job=await changeJob(id,row=>{
+    if (row.status!=="connected" || !row.carrier || row.media_claimed) throw new RequestError(409,"Stream unavailable.");
+    return {media_claimed:true};
+  });
+  return upgradeWebSocket(ws=>{
+    let pending=Promise.resolve();
+    let finalWrite:HostedJob|undefined;
+    const turns:Turn[]=JSON.parse(job.transcript);
+    function save(failed:boolean) {
+      const transcript=JSON.stringify(turns);
+      pending=pending.then(async()=>{
+        const saved=await changeJob(id,row=>{
+          const patch={transcript};
+          if (!failed || !active(row)) return patch;
+          return {...patch,status:"failed",duration:Math.round((Date.now()-(row.connected ?? Date.now()))/1000),
+            summary:"The audio or speech service failed."};
+        });
+        if (!active(saved)) finalWrite=saved;
+      }).catch(()=>console.error("Call transcript update failed."));
+    }
+    attachMedia(ws,job,createSpeechProvider(),turn=>{ turns.push(turn);save(false); },
+      ()=>save(true),config.runFollowup,config.enabledLanguages,limitSeconds);
+    ws.once("close",()=>waitUntil(pending.then(async()=>{
+      if (finalWrite) await syncResult(finalWrite,config);
+    })));
+  },{maxPayload:32768});
+}
+
+async function carrier(request:Request,config:Config,id:string,purpose:string) {
+  const cap=new URL(request.url).searchParams.get("cap") ?? "";
+  if (!uuid.test(id) || !equal(cap,callbackSignature(config.token,id,purpose))) throw new RequestError(403,"Invalid callback.");
+  if (purpose==="media" && request.method==="GET" && request.headers.get("upgrade")?.toLowerCase()==="websocket") {
+    return media(id,config);
+  }
+  if (request.method!=="POST" || !["ring","answer","hangup"].includes(purpose)) throw new RequestError(405,"Invalid callback method.");
+  const data=await payload(request,true);
+  const carrier=data.CallUUID;
+  if (typeof carrier!=="string" || !uuid.test(carrier)) throw new RequestError(400,"Missing carrier reference.");
+  const job=await changeJob(id,row=>{
+    if (row.carrier && row.carrier!==carrier) throw new RequestError(403,"Unexpected call.");
+    if (!active(row)) return;
+    if (purpose==="ring") return row.status==="queued" ? {carrier,status:"ringing",summary:""} : undefined;
+    if (purpose==="answer") return {carrier,status:"connected",connected:row.connected ?? Date.now(),summary:""};
+    const {status,connectedSeconds}=hangupResult(data,row.connected);
+    const duration=connectedSeconds ?? (row.connected ? Math.round((Date.now()-row.connected)/1000) : 0);
+    return {carrier,status,duration,summary:"Carrier reported "+status+"."};
+  });
+  if (purpose==="hangup") waitUntil(syncResult(job,config));
+  if (purpose!=="answer") return json({received:true});
+  if (job.status!=="connected" || job.media_claimed) return xml("<Response><Hangup/></Response>");
+  return xml(streamXml(callback(config,id,"media").replace(/^https:/,"wss:"),limitSeconds));
+}
+
+export async function hostedGateway(request:Request,path:string[]) {
+  try {
+    if (process.env.CALLWINS_HOSTED_VOICE!=="true") return json({error:"Gateway disabled."},404);
+    const config=configFromEnv();
+    const route=path.join("/");
+    if (request.method==="GET" && route==="health") return json({ok:true});
+    if (path.length===3 && path[0]==="carrier") return await carrier(request,config,path[1],path[2]);
+    if (!equal(request.headers.get("authorization") ?? "","Bearer "+config.token)) return json({error:"Unauthorized."},401);
+    if (request.method==="GET" && route==="caller-ids") {
+      const callerIds=await listVobizCallerIds(config.authId,config.authToken,fetch);
+      return json({callerIds,defaultCallerId:callerIds.includes(config.from) ? config.from : undefined});
+    }
+    if (request.method==="POST" && /^jobs(\/(property|shop|actions))?$/.test(route)) return await queue(request,config,route);
+    if (path[0]==="jobs" && uuid.test(path[1] ?? "")) {
+      if (request.method==="GET" && path.length===2) return await report(path[1],config,false);
+      if (request.method==="POST" && path.length===3 && path[2]==="review") return await report(path[1],config,true);
+    }
+    return json({error:"Not found."},404);
+  } catch (error) {
+    if (error instanceof RequestError) return json({error:error.message,reason:error.reason},error.status);
+    console.error("Hosted voice operation failed",path[0],error instanceof Error ? error.name : "Unknown");
+    return json({error:"The voice service is temporarily unavailable."},503);
+  }
+}

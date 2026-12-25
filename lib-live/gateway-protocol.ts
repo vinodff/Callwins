@@ -1,0 +1,271 @@
+import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
+import { WebSocket } from "ws";
+import { readPropertyProject } from "../lib/property-data";
+import { readShopFacts } from "../lib/shop-facts";
+import { languages, type Language, type PropertyProject, type ShopFacts } from "../lib/types";
+import { callbackRunner, createCallFollowupDialogue, readCallFollowupGrant, type CallFollowupGrant, type RunCallFollowup } from "./call-followup";
+import { languageSwitchLine, openingLine, readCallLanguageRequest, refusalGoodbye, repeatLine, unheardGoodbye } from "./conversation-style";
+import { shopOpeningLine } from "./shop-dialogue";
+import { type SpeechProvider } from "./speech";
+
+export type Status = "queued" | "ringing" | "connected" | "completed" | "failed" | "no-answer" | "busy";
+export type Turn = { speaker: "Agent" | "Contact"; text: string };
+export interface JobInput { phone: string; contactName: string; agentId: string; language: Language; brief: string; callerId?: string; property?: PropertyProject; shop?: ShopFacts; followup?:CallFollowupGrant }
+export interface Row { id: string; fingerprint: string; input: string; status: Status; duration: number; transcript: string; summary: string; created: number; connected: number | null; carrier: string | null }
+export interface Config { token: string; origin: string; authId: string; authToken: string; from: string; database: string; maxCalls: number; enabledLanguages?: Language[]; runFollowup?:RunCallFollowup }
+
+export const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+const phone = /^\+[1-9]\d{6,14}$/;
+export const callLimit = 600;
+export const openStatuses: Status[] = ["queued", "ringing", "connected"];
+
+export function callWasRefused(job:Row) {
+  const {language}=JSON.parse(job.input) as JobInput;
+  const turns=JSON.parse(job.transcript) as Turn[];
+  const lastCaller=turns.findLast(turn=>turn.speaker==="Contact");
+  return !!lastCaller && !!refusalGoodbye(language,lastCaller.text);
+}
+
+export function record(value: unknown): Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string,unknown> : {};
+}
+export function equal(left: string, right: string) {
+  return timingSafeEqual(createHash("sha256").update(left).digest(), createHash("sha256").update(right).digest());
+}
+export function configFromEnv(): Config {
+  function required(key: string) {
+    const value = process.env[key]?.trim();
+    if (!value) throw Error("Missing " + key);
+    return value;
+  }
+  const publicUrl = new URL(required("TAALPOST_GATEWAY_PUBLIC_URL"));
+  if (publicUrl.protocol !== "https:" || publicUrl.username || publicUrl.password || publicUrl.pathname !== "/" || publicUrl.search || publicUrl.hash) throw Error("TAALPOST_GATEWAY_PUBLIC_URL must be an HTTPS origin");
+  const token = required("TAALPOST_TELEPHONY_TOKEN");
+  const from = required("VOBIZ_FROM_NUMBER");
+  const maxCalls = Number(process.env.TAALPOST_GATEWAY_MAX_CALLS || 1);
+  required("SARVAM_API_KEY"); required("CARTESIA_API_KEY");
+  const languageCodes: Record<Language,string> = {English:"EN",Hindi:"HI",Tamil:"TA",Telugu:"TE",Kannada:"KN",Marathi:"MR",Malayalam:"ML"};
+  const enabledLanguages=languages.filter(language=>process.env.CARTESIA_VOICE_ID?.trim() || process.env["CARTESIA_VOICE_ID_"+languageCodes[language]]?.trim());
+  if (!enabledLanguages.length) throw Error("Configure at least one Cartesia voice ID.");
+  if (token.length < 32 || !phone.test(from) || !Number.isInteger(maxCalls) || maxCalls < 1 || maxCalls > 100) throw Error("Invalid gateway token length, caller number or concurrency");
+  return {token, origin:publicUrl.origin, authId:required("VOBIZ_AUTH_ID"), authToken:required("VOBIZ_AUTH_TOKEN"), from, database:process.env.TAALPOST_GATEWAY_DB || ".taalpost/gateway.sqlite", maxCalls,enabledLanguages,
+    runFollowup:callbackRunner(process.env.TAALPOST_CALL_ACTIONS_URL,token)};
+}
+export function parseJob(value: unknown): JobInput | null {
+  const data = record(value);
+  const {phone: destination, contactName, agentId, language, brief, callerId} = data;
+  if (typeof destination !== "string" || !phone.test(destination) || typeof contactName !== "string" || !contactName.trim() || contactName.length > 160 ||
+      typeof agentId !== "string" || !uuid.test(agentId) || !languages.includes(language as Language) || typeof brief !== "string" || !brief.trim() || brief.length > 8000 ||
+      (callerId!==undefined && (typeof callerId!=="string" || !phone.test(callerId)))) return null;
+  const property=data.property===undefined ? undefined : readPropertyProject(data.property);
+  const shop=data.shop===undefined ? undefined : readShopFacts(data.shop);
+  const followup=data.followup===undefined ? undefined : readCallFollowupGrant(data.followup);
+  if (property===null || shop===null || (shop && property) || followup===null || (followup?.visits && !property)) return null;
+  return {phone:destination, contactName:contactName.trim(), agentId, language:language as Language, brief:brief.trim(), callerId, property, shop, followup};
+}
+export class RequestError extends Error {
+  constructor(readonly status: number, message: string, readonly reason?:string) { super(message); }
+}
+export function escapeXml(text: string) { return text.replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;"); }
+
+
+export function callbackSignature(token:string,id:string,purpose:string) {
+  return createHmac("sha256",token).update("vobiz-gateway:v1:" + id + ":" + purpose).digest("base64url");
+}
+
+export function dispatchCall(config: Config, input: JobInput, id:string, callback:(id:string, purpose:string)=>string, limit:number, carrierFetch:typeof fetch) {
+  return carrierFetch("https://api.vobiz.ai/api/v1/Account/"+encodeURIComponent(config.authId)+"/Call/", {
+    method:"POST", redirect:"error", signal:AbortSignal.timeout(12_000),
+    headers:{"Content-Type":"application/json","X-Auth-ID":config.authId,"X-Auth-Token":config.authToken},
+    body:JSON.stringify({from:input.callerId || config.from,to:input.phone,answer_url:callback(id,"answer"),answer_method:"POST",
+      ring_url:callback(id,"ring"),ring_method:"POST",hangup_url:callback(id,"hangup"),hangup_method:"POST",ring_timeout:40,time_limit:limit}),
+  });
+}
+
+export function hangupResult(payload: Record<string,unknown>, connected:number|null) {
+  const cause = [payload.HangupCause,payload.CallStatus].join(" ").toLowerCase().replaceAll("_","-");
+  const durationRaw = payload.Duration;
+  const seconds = String(durationRaw ?? "").match(/^\d+$/) ? Math.min(Number(durationRaw),86400) : undefined;
+  const busy=/busy/.test(cause);
+  const unanswered=/no-answer|no-user-responding|originator-cancel|timeout/.test(cause);
+  let status:Status;
+  if (!connected && busy) status="busy";
+  else if (!connected && unanswered) status="no-answer";
+  else if (busy || unanswered || /fail|reject|error|unallocated|unavailable|invalid/.test(cause)) status="failed";
+  else status=connected || (seconds ?? 0)>0 ? "completed" : "failed";
+  const connectedSeconds=status==="busy" || status==="no-answer" ? 0 : seconds;
+  return {status,seconds,connectedSeconds};
+}
+
+export function streamXml(media:string, limit:number) {
+  return '<Response><Stream bidirectional="true" keepCallAlive="true" audioTrack="inbound" contentType="audio/x-mulaw;rate=8000" streamTimeout="'+limit+'">'+escapeXml(media)+'</Stream><Hangup/></Response>';
+}
+
+export function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, append: (turn:Turn)=>void, fail:()=>void, runFollowup?:RunCallFollowup, enabledLanguages?:Language[], limit=callLimit) {
+  const input = JSON.parse(job.input) as JobInput;
+  const context=input.property ? {property:input.property,recipientName:input.contactName} : input.shop ? {shop:input.shop} : undefined;
+  let language=input.language;
+  const greeting=()=>input.shop ? shopOpeningLine(language,input.shop.name) : openingLine(language,input.property?.name);
+  const actionDialogue=()=>createCallFollowupDialogue(language,input.followup ?? {token:"",whatsapp:false,visits:false},
+    runFollowup ?? (async()=>({status:"unavailable"})));
+  let followup=actionDialogue();
+  let recognizer: ReturnType<SpeechProvider["openRecognition"]> | undefined;
+  let streamId = "";
+  let generation: AbortController | undefined;
+  let waiting: {id:string; text:string; heard?:()=>void} | undefined;
+  let closed = false;
+  let goodbyeTimer: ReturnType<typeof setTimeout> | undefined;
+  let repeatTimer: ReturnType<typeof setTimeout> | undefined;
+  let awaitingTranscript = false;
+  let askedToRepeat = false;
+  let turns = JSON.parse(job.transcript) as Turn[];
+  const startTimer = setTimeout(() => end(true),8_000);
+  const lifetime = setTimeout(() => end(false),limit*1000);
+  function command(value: Record<string, unknown>) {
+    if (!closed && ws.readyState===WebSocket.OPEN) ws.send(JSON.stringify({...value,streamId}));
+  }
+  function end(failed: boolean) {
+    if (closed) return;
+    closed = true; clearTimeout(startTimer); clearTimeout(lifetime);
+    clearTimeout(goodbyeTimer);
+    clearTimeout(repeatTimer);
+    generation?.abort();
+    try {recognizer?.close();} catch {failed=true;}
+    if (failed) {
+      try {fail();} catch {console.error("Unable to persist a gateway call failure.");}
+    }
+    if (ws.readyState===WebSocket.OPEN) ws.close(failed ? 1011 : 1000);
+  }
+  function add(turn:Turn) {
+    append(turn);
+    turns=[...turns.slice(-19),turn];
+  }
+  function interrupt() {
+    if (closed || goodbyeTimer || (!generation && !waiting)) return;
+    generation?.abort(); generation=undefined; waiting=undefined;
+    command({event:"clearAudio"});
+  }
+  function finishGoodbye() {
+    // The answer XML hangs up when Vobiz leaves the keepCallAlive stream.
+    command({event:"stop"});
+    end(false);
+  }
+  function sayGoodbye(text:string) {
+    // Stop even if synthesis or the playback acknowledgment stalls.
+    goodbyeTimer=setTimeout(finishGoodbye,8_000);
+    void speak(text);
+  }
+  async function speak(initial?: string, continuation?:string) {
+    if (closed) return;
+    const controller = new AbortController();
+    generation=controller;
+    const {signal} = controller;
+    const timeout=setTimeout(() => {if (generation===controller) end(true);},150_000);
+    try {
+      const reply=!initial ? followup?.(continuation ?? turns.at(-1)?.text ?? "",signal) : undefined;
+      const actionReply=reply instanceof Promise ? await reply : reply;
+      if (closed || signal.aborted) return;
+      const text=initial || actionReply?.text || await speech.reply({language,brief:input.brief,history:turns.map((t,index)=>({role:t.speaker==="Agent" ? "assistant" : "user",content:index===turns.length-1 ? continuation ?? t.text : t.text})),context},signal);
+      if (closed || signal.aborted) return;
+      if (!text.trim() || text.length>8000) throw Error("Invalid speech response");
+      let sent=0;
+      let audioStart=0;
+      for await (const bytes of speech.synthesize(text,language,signal)) {
+        if (closed || signal.aborted) return;
+        for (let i=0;i<bytes.length;i+=320) {
+          if (!audioStart) audioStart=Date.now();
+          // Keep about 200 ms ready to play. Fast synthesis must not build a large carrier queue.
+          const ahead=audioStart+sent/8-Date.now()-200;
+          if (ahead>0) await delay(Math.ceil(ahead),undefined,{signal});
+          if (closed || signal.aborted) return;
+          if (ws.bufferedAmount>256_000 || sent+Math.min(320,bytes.length-i)>960_000) throw Error("Speech exceeded output limit");
+          const frame=bytes.subarray(i,i+320);
+          sent+=frame.length;
+          command({event:"playAudio",media:{contentType:"audio/x-mulaw",sampleRate:8000,payload:frame.toString("base64")}});
+        }
+      }
+      if (closed || signal.aborted) return;
+      if (!sent) throw Error("No audio returned");
+      waiting={id:randomUUID(),text,heard:actionReply?.heard};
+      command({event:"checkpoint",name:waiting.id});
+    } catch {if (!signal.aborted && !closed) end(true);}
+    finally {clearTimeout(timeout); if (generation===controller) generation=undefined;}
+  }
+  ws.on("message",(raw,binary) => {
+    if (closed) return;
+    try {
+      if (binary) throw Error("Expected JSON");
+      const event=record(JSON.parse(raw.toString()));
+      if (event.event==="start") {
+        const start=record(event.start), format=record(start.mediaFormat);
+        if (streamId || typeof start.streamId!=="string" || !start.streamId || start.streamId.length>128 || !uuid.test(String(start.callId)) ||
+            (job.carrier && start.callId!==job.carrier) || format.encoding!=="audio/x-mulaw" || Number(format.sampleRate)!==8000) throw Error("Unsupported stream");
+        streamId=start.streamId;
+        clearTimeout(startTimer);
+        let recognitionVersion=0;
+        const openRecognition=(version:number)=>speech.openRecognition(language,{
+          onSpeechStart:() => {
+            if (version!==recognitionVersion) return;
+            clearTimeout(repeatTimer);
+            awaitingTranscript=true;
+            interrupt();
+          },
+          onSpeechEnd:() => {
+            if (version!==recognitionVersion || closed || goodbyeTimer || !awaitingTranscript) return;
+            clearTimeout(repeatTimer);
+            // Give recognition time to finalize. A false start can interrupt the call without producing usable text.
+            repeatTimer=setTimeout(() => {
+              awaitingTranscript=false;
+              if (askedToRepeat) {sayGoodbye(unheardGoodbye(language)); return;}
+              askedToRepeat=true;
+              const retry=turns.some(turn=>turn.speaker==="Agent") ? repeatLine(language) : greeting();
+              void speak(retry);
+            },1500);
+          },
+          onTranscript:(value:string) => {
+            const text=value.trim().slice(0,4000);
+            if (version!==recognitionVersion || closed || goodbyeTimer || !text) return;
+            try {
+              clearTimeout(repeatTimer);
+              awaitingTranscript=false;
+              askedToRepeat=false;
+              interrupt();
+              add({speaker:"Contact",text});
+              const goodbye=refusalGoodbye(language,text);
+              if (goodbye) {sayGoodbye(goodbye); return;}
+              const preference=readCallLanguageRequest(text);
+              if (preference && preference.language!==language && (!enabledLanguages || enabledLanguages.includes(preference.language))) {
+                recognitionVersion++;
+                recognizer?.close();
+                language=preference.language;
+                followup=actionDialogue();
+                recognizer=openRecognition(recognitionVersion);
+                if (!turns.some(turn=>turn.speaker==="Agent")) void speak(greeting());
+                else if (preference.continuation) void speak(undefined,preference.continuation);
+                else void speak(languageSwitchLine(language));
+                return;
+              }
+              void speak();
+            }
+            catch {end(true);}
+          },
+          onError:() => {if (version===recognitionVersion && !goodbyeTimer) end(true);},
+        });
+        recognizer=openRecognition(recognitionVersion);
+        void speak(greeting());
+      } else if (event.event==="media") {
+        if (!recognizer || (event.streamId && event.streamId!==streamId)) throw Error("Unexpected media");
+        const media=record(event.media);
+        if (media.track && media.track!=="inbound") return;
+        if (typeof media.payload!=="string" || media.payload.length>22_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(media.payload)) throw Error("Invalid frame");
+        if (!goodbyeTimer) recognizer.write(Buffer.from(media.payload,"base64"));
+      } else if (event.event==="playedStream" && waiting && event.name===waiting.id) {
+        add({speaker:"Agent",text:waiting.text}); waiting.heard?.(); waiting=undefined;
+        if (goodbyeTimer) finishGoodbye();
+      } else if (event.event==="stop") {end(false);}
+    } catch {end(true);}
+  });
+  ws.on("error",() => end(true));
+  ws.on("close",() => end(false));
+}

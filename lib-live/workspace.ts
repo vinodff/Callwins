@@ -6,9 +6,9 @@ import { readShopFacts } from "../lib/shop-facts";
 import { queueCarrierCall } from "../lib/telephony-gateway";
 import { carrierStatuses, type CarrierStatus, type LiveCall, type LiveCallView, type LiveCarrierCharge, type Profile, type Workspace } from "../lib/types";
 import { readCarrierCharge } from "./carrier-charge";
-import { ensureContactAllowsCalls, readRecipients, type WorkspaceChange } from "./recipients";
+import { ensureContactAllowsCalls, fixedTestOperator, readRecipients, type WorkspaceChange } from "./recipients";
 import { readCallReview } from "./review";
-import { signAction, type ActionGrant } from "./action-tokens";
+import { readAction, signAction, type ActionGrant } from "./action-tokens";
 import { whatsAppEnabled } from "./whatsapp";
 
 export type LiveOperator = Profile & {trustedIdentity:boolean};
@@ -32,7 +32,8 @@ export function gatewayUrl() {
 }
 export function canManageLiveRecipients(user:LiveOperator) {
   const email=user.email.trim().toLowerCase();
-  if (!user.trustedIdentity || !email || email.endsWith("@demo.invalid") || !csvValues(process.env.TAALPOST_LIVE_OPERATOR_EMAILS).some(e=>e.toLowerCase()===email)) return false;
+  if (!user.trustedIdentity || !email || email.endsWith("@demo.invalid")) return false;
+  if (!fixedTestOperator(user.id) && !csvValues(process.env.TAALPOST_LIVE_OPERATOR_EMAILS).some(e=>e.toLowerCase()===email)) return false;
   if (process.env.TAALPOST_ENABLE_LIVE_CALLS !== "true") return false;
   try {
     gatewayUrl();
@@ -43,6 +44,7 @@ export function liveCapabilities(user:LiveOperator, workspace?:Workspace) {
   const canManageRecipients = canManageLiveRecipients(user);
   const numbers = canManageRecipients ? readRecipients(user.id,workspace) : [];
   return {enabled:numbers.length>0,canManageRecipients,numbers,
+    ...(canManageRecipients && fixedTestOperator(user.id) ? {fixedRecipient:true} : {}),
     ...(canManageRecipients && process.env.TAALPOST_CALL_ACTIONS_URL ? {callActions:{whatsapp:whatsAppEnabled(user.id),visits:true}} : {})};
 }
 function requireOperator(user:LiveOperator) {
@@ -155,7 +157,10 @@ export async function submitLiveCall(user:LiveOperator, input:Record<string,unkn
   try {
     const grant:ActionGrant|undefined=call.followup && {...call.followup,owner:user.id,call:call.id,phone:call.phone,agentId:call.agentId,project:call.property ? JSON.stringify([call.property.name,call.property.location]) : null};
     const followup=grant && {token:signAction("call-action",grant),whatsapp:grant.whatsapp,visits:grant.visits};
-    const result=await queueCarrierCall({requestId:gatewayKey(user.id,call.id),agentId:call.agentId,language:call.language,brief:call.brief,contactName:call.name,phone:call.phone,callerId:call.callerId,property:call.property,shop:call.shop,followup},send);
+    const hosted=gatewayUrl().href===process.env.TAALPOST_GATEWAY_PUBLIC_URL?.replace(/\/$/,"")+"/api/voice/jobs";
+    const resultToken=hosted && requestIdPattern.test(user.id)
+      ? signAction("hosted-result",{owner:user.id,id:call.id,phone:call.phone,agentId:call.agentId}) : undefined;
+    const result=await queueCarrierCall({requestId:gatewayKey(user.id,call.id),resultToken,agentId:call.agentId,language:call.language,brief:call.brief,contactName:call.name,phone:call.phone,callerId:call.callerId,property:call.property,shop:call.shop,followup},send);
     if (!jobIdPattern.test(result.id)) throw new ApiError("The carrier returned an invalid job ID.",502);
     receiptId=result.id;
   } catch (error) {
@@ -196,6 +201,53 @@ function isReviewable(call:LiveCall) {
     call.transcript.some(turn=>turn?.speaker==="Contact" && typeof turn.text==="string" && turn.text.trim());
 }
 
+function mergeReport(owner:string,row:LiveCall,report:ReturnType<typeof parseReport>,previousDuration:number) {
+  if (row.status!==report.status && (terminal(row.status) || carrierStatuses.indexOf(row.status as CarrierStatus)>carrierStatuses.indexOf(report.status))) return false;
+  if (!terminal(row.status) || row.duration===previousDuration) {
+    row.duration=terminal(report.status) ? report.duration : Math.max(row.duration,report.duration);
+  }
+  row.status=report.status;
+  if (report.carrierCharge && terminal(report.status)) {
+    const key=process.env.TAALPOST_LIVE_RECORD_KEY || process.env.TAALPOST_TELEPHONY_TOKEN!;
+    row.carrierCharge=report.carrierCharge;
+    row.carrierChargeProof=chargeProof(key,owner,row,report.carrierCharge);
+  }
+  if (report.transcript.length>=row.transcript.length) row.transcript=report.transcript;
+  if (report.summary!==undefined) row.summary=report.summary;
+  return true;
+}
+
+// Only a binding created by the app for this job may select the destination
+// workspace. Carrier callback fields must never supply a workspace or call ID.
+export function hostedResultTarget(token:unknown,key:string,phone:string,agentId:string) {
+  const value=readAction("hosted-result",token);
+  if (!value) return;
+  const {owner,id,phone:to,agentId:agent}=record(value);
+  if (typeof owner!=="string" || !requestIdPattern.test(owner) || typeof id!=="string" || !requestIdPattern.test(id) ||
+    to!==phone || agent!==agentId || gatewayKey(owner,id)!==key) return;
+  return {owner,id,phone,agentId};
+}
+
+export function saveHostedResult(state:Workspace,target:NonNullable<ReturnType<typeof hostedResultTarget>>,gatewayId:string,input:unknown,review?:LiveCall["review"]) {
+  const {owner,id,phone,agentId}=target;
+  const row=findCall(state,id);
+  const report=parseReport(input,gatewayId);
+  if (!terminal(report.status) || row.phone!==phone || row.agentId!==agentId) return false;
+  if (row.gatewayId) {
+    if (row.gatewayId!==gatewayId) return false;
+    verifiedReceipt(owner,row);
+  } else if (row.status!=="unconfirmed" && row.status!=="submitting") return false;
+  // A callback can arrive before the POST response or after a lost receipt.
+  row.gatewayId=gatewayId;
+  row.gatewayProof=receiptProof(owner,id,gatewayId);
+  row.dispatchLeaseUntil=0;
+  if (!mergeReport(owner,row,report,row.duration)) return false;
+  if (review?.property && row.property && isReviewable(row) && !row.review?.property) {
+    row.review=review;
+    recordPropertyFollowUp(state,row);
+  }
+}
+
 export async function refreshLiveCall(user:LiveOperator, input:Record<string,unknown>, read:()=>Promise<Workspace>, update:WorkspaceChange, send:typeof fetch=fetch) {
   requireOperator(user);
   const id=readId(input.id);
@@ -214,20 +266,7 @@ export async function refreshLiveCall(user:LiveOperator, input:Record<string,unk
     if (row.gatewayId!==gatewayId || (row.gatewayProof!==proof && row.gatewayProof!==nextProof)) throw new ApiError("The carrier receipt has changed.",409);
     const proofChanged=row.gatewayProof!==nextProof;
     row.gatewayProof=nextProof;
-    if (row.status!==report.status && (terminal(row.status) || carrierStatuses.indexOf(row.status as CarrierStatus)>carrierStatuses.indexOf(report.status))) {
-      return proofChanged ? undefined : false;
-    }
-    if (!terminal(row.status) || row.duration===saved.duration) {
-      row.duration=terminal(report.status) ? report.duration : Math.max(row.duration,report.duration);
-    }
-    row.status=report.status;
-    if (report.carrierCharge && terminal(report.status)) {
-      const key=process.env.TAALPOST_LIVE_RECORD_KEY || process.env.TAALPOST_TELEPHONY_TOKEN!;
-      row.carrierCharge=report.carrierCharge;
-      row.carrierChargeProof=chargeProof(key,user.id,row,report.carrierCharge);
-    }
-    if (report.transcript.length>=row.transcript.length) row.transcript=report.transcript;
-    if (report.summary!==undefined) row.summary=report.summary;
+    if (!mergeReport(user.id,row,report,saved.duration) && !proofChanged) return false;
   });
   const current=findCall(state,id);
   if (current.property && !current.review?.property && !isReviewable(saved) && isReviewable(current)) {

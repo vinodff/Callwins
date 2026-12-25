@@ -9,6 +9,10 @@ const recipientLimit = 25;
 
 export type WorkspaceChange = (transform:(workspace:Workspace)=>void | false)=>Promise<Workspace>;
 
+export function fixedTestOperator(owner:string) {
+  return !!owner && owner===process.env.CALLWINS_FIXED_TEST_OPERATOR_ID;
+}
+
 function recipientProof(owner:string, numbers:string[]) {
   const key = process.env.TAALPOST_LIVE_RECORD_KEY || process.env.TAALPOST_TELEPHONY_TOKEN;
   if (!key) throw new ApiError("Live calling is not configured.",503);
@@ -17,7 +21,7 @@ function recipientProof(owner:string, numbers:string[]) {
 
 export function readRecipients(owner:string, workspace?:Workspace) {
   const saved = workspace?.liveRecipients;
-  if (saved === undefined) {
+  if (saved === undefined || fixedTestOperator(owner)) {
     const numbers = new Set<string>();
     for (const entry of (process.env.TAALPOST_LIVE_TEST_NUMBERS || "").split(",")) {
       if (!entry.trim()) continue;
@@ -28,7 +32,8 @@ export function readRecipients(owner:string, workspace?:Workspace) {
         // Individual invalid deployment values do not disable well-formed recipients.
       }
     }
-    return [...numbers];
+    // An expanded operator seed list must never expand a fixed pilot's access.
+    return fixedTestOperator(owner) && numbers.size!==1 ? [] : [...numbers];
   }
   if (!saved || !Array.isArray(saved.numbers) || saved.numbers.some(number=>typeof number!=="string" || !indianNumber.test(number)) ||
       typeof saved.proof!=="string" || !proofPattern.test(saved.proof)) return [];
@@ -46,6 +51,7 @@ export function ensureContactAllowsCalls(workspace:Workspace, phone:string) {
 }
 
 export async function changeRecipients(owner:string, input:Record<string,unknown>, update:WorkspaceChange) {
+  if (fixedTestOperator(owner)) throw new ApiError("The pilot recipient is fixed by your administrator.",403);
   const {action} = input;
   if (action!=="add" && action!=="remove") throw new ApiError("Choose to add or remove a test number.");
   if (action==="add" && input.confirmed!==true) throw new ApiError("Confirm that you have permission to call this number.");

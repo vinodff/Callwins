@@ -3,6 +3,7 @@ import type { Language, PropertyProject, ShopFacts } from "./types";
 
 export interface OutboundJob {
   requestId: string; agentId: string; language: Language; brief: string; contactName: string; phone: string; callerId?: string;
+  resultToken?: string;
   property?: PropertyProject;
   shop?: ShopFacts;
   followup?: {token:string;whatsapp:boolean;visits:boolean};
@@ -44,7 +45,9 @@ export async function queueCarrierCall(job: OutboundJob, send: typeof fetch = fe
   const payload = { phone:phoneNumber(job.phone), contactName:field(job.contactName,"Contact name",100), agentId:field(job.agentId,"Agent ID",100), language:job.language, brief:field(job.brief,"Call brief",4000), ...(job.callerId ? {callerId:phoneNumber(job.callerId)} : {}), property:job.property, shop:job.shop, followup:job.followup };
   let response:Response;
   try {
-    response = await send(url,{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json","Idempotency-Key":requestId},body:JSON.stringify(payload),redirect:"error",signal:AbortSignal.timeout(10000)});
+    const headers:Record<string,string>={Authorization:"Bearer "+token,"Content-Type":"application/json","Idempotency-Key":requestId};
+    if (job.resultToken) headers["X-CallWins-Result"]=job.resultToken;
+    response = await send(url,{method:"POST",headers,body:JSON.stringify(payload),redirect:"error",signal:AbortSignal.timeout(10000)});
   } catch { throw new ApiError("Carrier receipt unavailable. Retry using the same request ID.",503); }
   if (job.followup && response.status===404) throw new ApiError("The calling gateway does not support WhatsApp or booking actions yet.",422);
   if (job.property && response.status===404) throw new ApiError("Update the live calling gateway before placing property calls.",422);

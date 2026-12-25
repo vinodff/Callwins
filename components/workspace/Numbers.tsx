@@ -73,7 +73,7 @@ export function AddRecipient({onAdded,disabled=false,close,inputRef,onBusyChange
   </form>;
 }
 
-export function PhoneNumbers({numbers,onNumbersChange}:{numbers:string[]; onNumbersChange:(numbers:string[])=>void}) {
+export function PhoneNumbers({numbers,onNumbersChange,fixedRecipient}:{fixedRecipient?:boolean; numbers:string[]; onNumbersChange:(numbers:string[])=>void}) {
   const callers = useCallerIds();
   const [notice,setNotice] = useState("");
   const [error,setError] = useState("");
@@ -104,18 +104,20 @@ export function PhoneNumbers({numbers,onNumbersChange}:{numbers:string[]; onNumb
   return <div id="phone-numbers" className="bd-number-grid">
     <section className="bd-box bd-padded" aria-label="Live test recipients">
       <h2>Live test recipients</h2>
+      {fixedRecipient ? <p className="bd-form-note">Your administrator has set the approved number for this pilot.</p> : <>
       <p className="bd-form-note">Add Indian numbers that have agreed to receive live test calls.</p>
       <AddRecipient inputRef={input} disabled={!!removing} onBusyChange={setAdding} onAdded={({numbers,phone})=>{
         onNumbersChange(numbers);
         setError("");
         setNotice("Approved " + phone + " for live test calls.");
       }}/>
+      </>}
       {error && <p className="bd-alert" role="alert">{error}</p>}
       <p className="bd-number-feedback" role="status">{notice}</p>
       {numbers.length ? <ul className="bd-number-list">
         {numbers.map(phone=><li key={phone}>
           <strong>{phone}</strong>
-          <button className="bd-btn bd-secondary" type="button" aria-label={"Remove " + phone} disabled={!!removing || adding} onClick={()=>void remove(phone)}>{removing===phone ? "Removing…" : "Remove"}</button>
+          {!fixedRecipient && <button className="bd-btn bd-secondary" type="button" aria-label={"Remove " + phone} disabled={!!removing || adding} onClick={()=>void remove(phone)}>{removing===phone ? "Removing…" : "Remove"}</button>}
         </li>)}
       </ul> : <p className="bd-form-note">No live test recipients yet.</p>}
     </section>

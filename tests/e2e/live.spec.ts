@@ -2,6 +2,45 @@ import { expect, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import type { Workspace } from "../../lib/types";
 
+test("a fixed pilot can only confirm the approved number and reopen a settled call",async ({page})=>{
+  const phone="+919999999999",callerId="+918888888888",id="49fa1f29-a961-45cb-81f9-2bf9b24ac846";
+  const access={enabled:true,canManageRecipients:true,fixedRecipient:true,numbers:[phone]};
+  const call={id,phone,callerId,agentName:"Sample agent",agentId:"test",language:"Hindi",name:"Pilot test",
+    transcript:[{speaker:"Agent",text:"Is the audio clear?"},{speaker:"Contact",text:"Yes, it is clear."}],
+    status:"completed",duration:124,hasReceipt:true,retryAt:0,createdAt:new Date().toISOString(),
+    review:{summary:"The audio check passed.",nextStep:"No follow-up needed.",outcome:"unclear"},
+    carrierCharge:{amountMinor:132,currency:"INR",billableSeconds:123}};
+  await page.route("**/api/live/caller-ids",route=>route.fulfill({json:{callerIds:[callerId],defaultCallerId:callerId}}));
+  await page.route(/\/api\/live(?:\?|$)/,route=>{
+    expect(route.request().method()).toBe("GET");
+    return route.fulfill({json:{...access,calls:[call]}});
+  });
+  await page.goto("/signup");
+  await page.getByRole("button",{name:"Try a demo workspace"}).click();
+  await expect(page).toHaveURL(/\/workspace/);
+  await page.goto("/workspace/connections");
+  const recipients=page.getByRole("region",{name:"Live test recipients"});
+  await expect(recipients.getByText(phone)).toBeVisible();
+  await expect(recipients.getByRole("button",{name:/Add|Remove/})).toHaveCount(0);
+  await page.goto("/workspace/agents");
+  await page.getByRole("button",{name:"Place live test call"}).click();
+  const dial=page.getByRole("dialog");
+  await expect(dial.getByLabel("Approved test number")).toHaveValue(phone);
+  await expect(dial.getByRole("button",{name:"Add another test number"})).toHaveCount(0);
+  await dial.getByLabel("Contact name").fill("Pilot test");
+  const place=dial.getByRole("button",{name:"Place real call"});
+  await expect(place).toBeDisabled();
+  await dial.getByRole("checkbox").check();
+  await expect(place).toBeEnabled();
+  await dial.getByRole("button",{name:"Cancel"}).click();
+  await page.goto("/workspace/calls?live="+id);
+  const details=page.getByRole("dialog",{name:"Live call details"});
+  await expect(details.getByRole("status")).toHaveText("Completed");
+  await expect(details.getByText("Yes, it is clear.")).toBeVisible();
+  await expect(details.getByText(call.review.summary)).toBeVisible();
+  await expect(details.getByText(/₹1\.32 for 123 billed seconds/)).toBeVisible();
+});
+
 test("adds another approved recipient, selects a caller ID and syncs the live transcript", async ({page}) => {
   await page.goto("/signup");
   await page.getByRole("button", {name:"Try a demo workspace"}).click();
