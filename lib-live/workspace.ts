@@ -137,6 +137,10 @@ export async function submitLiveCall(user:LiveOperator, input:Record<string,unkn
       return;
     }
     if (retry) throw new ApiError("Live call not found.",404);
+    const lead=state.callbackLeads?.find(row=>row.id===id);
+    if (lead && (lead.phone!==phone || lead.name!==name || lead.agentId!==agentId)) {
+      throw new ApiError("This request ID belongs to a different callback.",409);
+    }
     validateDestination(state,user.id,phone!);
     const agent=state.agents.find(a=>a.id===agentId);
     if (!agent) throw new ApiError("Voice agent not found.",404);

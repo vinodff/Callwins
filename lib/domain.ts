@@ -94,6 +94,31 @@ export function intake(state: Workspace, agentId: string, data: Record<string,un
   return state.calls[0];
 }
 
+export function intakeCallback(state:Workspace,agentId:string,data:Record<string,unknown>,key:string|undefined) {
+  if (!key) throw new ApiError("Send an Idempotency-Key for this callback request.");
+  if (data.permissionToCall!==true) throw new ApiError("Confirm that the contact agreed to a callback.");
+  const name=field(data.name,"Contact name",100);
+  const phone=phoneNumber(data.phone);
+  const source=field(data.source ?? "Website form","Lead source",100);
+  const automatic=data.mode==="live-callback";
+  const keyHash=createHash("sha256").update(JSON.stringify([agentId,key])).digest("hex");
+  const leads=state.callbackLeads ??= [];
+  const replay=leads.find(lead=>lead.keyHash===keyHash);
+  if (replay) {
+    if (replay.name!==name || replay.phone!==phone || replay.source!==source || replay.automatic!==automatic) {
+      throw new ApiError("This idempotency key belongs to a different callback.",409);
+    }
+    return {lead:replay,created:false};
+  }
+  findItem(state.agents,agentId,"Voice agent");
+  if (contactHasOptedOut(state,phone)) throw new ApiError("This contact is on your do-not-call list.",409);
+  if (leads.length>=5000) throw new ApiError("The callback inbox is full.",409);
+  contactFor(state,name,phone);
+  const lead={id:randomUUID(),agentId,name,phone,source,automatic,keyHash,permissionAt:new Date().toISOString()};
+  leads.unshift(lead);
+  return {lead,created:true};
+}
+
 export function intakePropertyEnquiry(state:Workspace,agentId:string,data:Record<string,unknown>,key:string|undefined) {
   if (!key) throw new ApiError("Send an Idempotency-Key to protect this enquiry from repeats.");
   if (data.permissionToCall!==true) throw new ApiError("The prospect must agree to a callback before you submit their enquiry.");

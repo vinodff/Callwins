@@ -7,7 +7,9 @@ import type { Workspace } from "../../../lib/types";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 function workspaceView(workspace: Workspace) {
+  const statuses=new Map(workspace.liveCalls?.map(row=>[row.id,row.status]));
   return {...workspace,liveCalls:undefined,liveRecipients:undefined,propertyIntakeReceipts:undefined,
+    callbackLeads:workspace.callbackLeads?.map(lead=>({...lead,keyHash:undefined,callStatus:statuses.get(lead.id)})),
     shopEmailAlertBinding:undefined,shopEmailAlertsSince:undefined,
     shopRequests:workspace.shopRequests?.map(row=>({...row,emailNotice:undefined}))};
 }

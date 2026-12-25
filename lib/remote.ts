@@ -161,10 +161,13 @@ export function remoteAdminUpdate(id:string, transform:(state:Workspace)=>void |
   const {key, access} = adminCredentials();
   return updateWorkspace(id,transform,()=>read(id,access,key),access,key);
 }
-export async function remoteLead(secret:string,transform:(state:Workspace)=>void) {
+export async function remoteLeadOwner(secret:string) {
   const res = await remoteAdminRequest("/rest/v1/workspaces?select=owner&secret_hash=eq."+secretHash(secret),"GET");
   if (!res.ok) throw new ApiError("Lead intake is unavailable.",503);
   const owner = (await res.json() as {owner:string}[])[0]?.owner;
   if (!owner) throw new ApiError("Invalid intake credentials.",401);
-  return remoteAdminUpdate(owner,transform);
+  return owner;
+}
+export async function remoteLead(secret:string,transform:(state:Workspace)=>void) {
+  return remoteAdminUpdate(await remoteLeadOwner(secret),transform);
 }

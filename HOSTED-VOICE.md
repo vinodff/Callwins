@@ -17,3 +17,15 @@ The Next.js route under `/api/voice` receives Vobiz callbacks and a bidirectiona
 - If a receipt is missing, check the existing conversation and carrier history first. Retrying a request with no previous reservation may place a call. Keep the original request ID. The gateway deduplicates jobs and never automatically redials.
 - A signed job binding lets the server save the final result even when the browser closes. If a carrier charge arrives late or the database is unavailable during hangup, use **Refresh carrier status** on the existing conversation. This only reads the current job. Never share signed callback URLs or gateway tokens.
 - To pause new dialing, disable `TAALPOST_ENABLE_LIVE_CALLS` and redeploy. Keep the hosted route available for in-flight callbacks. Lead intake and scheduled practice campaigns do not automatically dial real numbers.
+
+## Instant Leads
+
+For a manual callback, POST to the agent endpoint shown in **Settings → Lead intake API** from a trusted server. Supply the workspace's `X-Lead-Secret`, an `Idempotency-Key` unique to the submission, and a JSON body such as the one below. Reuse the key for all retries of the same submission.
+
+```json
+{"mode":"callback","permissionToCall":true,"name":"Example customer","phone":"+919999999999","source":"Website form"}
+```
+
+This saves an opted-in request in **Instant leads → Callbacks**. An operator can review an approved number, confirm the call, and return to its conversation. An opt-out blocks calling. Omitting the mode uses the existing practice workflow.
+
+Automatic dialing is disabled by default. It requires a separate server-side `CALLWINS_LIVE_LEAD_TOKEN` of at least 32 characters and an exact `CALLWINS_LIVE_LEAD_ROUTE` in the form `workspace-owner-uuid/agent-uuid`. Only configure these after authorizing a paid live integration. The CRM must additionally send the token as `X-Callback-Token`, set `mode` to `live-callback`, and supply both `callNow` and `permissionToCall` as true for an immediate, consented call. Only verified operators and already approved recipients are eligible. Keep both credentials on the server. Each lead retains one call ID, including on duplicate delivery or lost responses. A queue response does not establish that the phone connected.

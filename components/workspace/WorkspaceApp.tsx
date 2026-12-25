@@ -96,18 +96,18 @@ export function WorkspaceApp({ section, campaignWorker }: { section: Section; ca
       else setFailure(messageOf(e));
     }
   }, [routeToLogin]);
-  const liveTasks=section==="follow-ups" || section==="shop" ? section : "";
+  const liveTasks=section==="follow-ups" || section==="shop" || section==="leads" ? section : "";
   const hasShop=!!data?.shop;
   useEffect(() => { void load(); }, [load,liveTasks]);
   useEffect(()=>{
-    if (!hasShop && section!=="shop") return;
+    if (!hasShop && section!=="shop" && section!=="leads") return;
     let pending=false;
     const refresh=async ()=>{
       if (document.hidden || pending || updating.current || locked.current) return;
       pending=true;
       try {await load();} finally {pending=false;}
     };
-    const timer=hasShop ? window.setInterval(refresh,30_000) : undefined;
+    const timer=hasShop || section==="leads" ? window.setInterval(refresh,30_000) : undefined;
     window.addEventListener("focus",refresh);
     document.addEventListener("visibilitychange",refresh);
     return ()=>{
@@ -228,7 +228,7 @@ export function WorkspaceApp({ section, campaignWorker }: { section: Section; ca
         {refreshError && <div className="bd-alert" role="alert">{refreshError}<button type="button" className="bd-textlink" onClick={()=>void load()}>Refresh workspace</button></div>}
         {tickError && <div className="bd-alert" role="alert">{tickError}<button onClick={() => setTickError("")} className="bd-textlink">Retry processing</button></div>}
         {failure ? <div className="bd-empty"><h2>Workspace unavailable</h2><p role="alert">{failure}</p><button className="bd-btn bd-primary" onClick={() => void load()}>Try again</button></div> : !props ? <div className="bd-loading" role="status"><Activity size={24}/> Loading your workspace…</div> :
-          section === "overview" ? <Overview {...props} live={live}/> : section === "shop" ? <Shop {...props} canManageRecipients={live.canManageRecipients}/> : section === "agents" ? <Agents {...props} live={live} onNumbersChange={updateRecipients}/> : section === "leads" ? <Leads {...props}/> : section === "follow-ups" ? <FollowUps {...props}/> : section === "campaigns" ? <Campaigns {...props} campaignWorker={campaignWorker}/> : section === "contacts" ? <Contacts {...props}/> : section === "calls" ? <Calls {...props} liveEnabled={live.enabled || live.canManageRecipients}/> : section === "usage" ? <Usage {...props}/> : section === "connections" ? <Connections {...props} phoneNumbers={live.canManageRecipients ? <PhoneNumbers fixedRecipient={live.fixedRecipient} numbers={live.numbers} onNumbersChange={updateRecipients}/> : undefined}/> : <Settings {...props}/>}
+          section === "overview" ? <Overview {...props} live={live}/> : section === "shop" ? <Shop {...props} canManageRecipients={live.canManageRecipients}/> : section === "agents" ? <Agents {...props} live={live} onNumbersChange={updateRecipients}/> : section === "leads" ? <Leads {...props} live={live} onNumbersChange={updateRecipients}/> : section === "follow-ups" ? <FollowUps {...props}/> : section === "campaigns" ? <Campaigns {...props} campaignWorker={campaignWorker}/> : section === "contacts" ? <Contacts {...props}/> : section === "calls" ? <Calls {...props} liveEnabled={live.enabled || live.canManageRecipients}/> : section === "usage" ? <Usage {...props}/> : section === "connections" ? <Connections {...props} phoneNumbers={live.canManageRecipients ? <PhoneNumbers fixedRecipient={live.fixedRecipient} numbers={live.numbers} onNumbersChange={updateRecipients}/> : undefined}/> : <Settings {...props}/>}
       </div>
       {notice && <div className="bd-toast" role="status"><Check size={17}/>{notice}</div>}
     </main>

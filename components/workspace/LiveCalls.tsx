@@ -19,7 +19,7 @@ export function LiveDial({agent,live,close,onQueued,onNumbersChange,initialConta
   close:()=>void;
   onQueued:(id:string)=>void;
   onNumbersChange:(numbers:string[])=>void;
-  initialContact?:{name:string;phone:string};
+  initialContact?:{name:string;phone:string;callbackId?:string};
 }) {
   const {numbers} = live;
   const canManageRecipients=live.canManageRecipients && !live.fixedRecipient;
@@ -51,13 +51,13 @@ export function LiveDial({agent,live,close,onQueued,onNumbersChange,initialConta
     if (submitting.current || !confirmed || !phone || !name.trim() || !callerReady) return;
     const contactName=name.trim();
     const fingerprint=JSON.stringify([agent.id,phone,contactName,callerId,whatsapp,visits]);
-    if (request.current.fingerprint!==fingerprint) request.current={fingerprint,id:crypto.randomUUID()};
+    if (request.current.fingerprint!==fingerprint) request.current={fingerprint,id:initialContact?.callbackId ?? crypto.randomUUID()};
     submitting.current=true;
     setBusy(true);
     setError("");
     try {
       const result=await api<{call:LiveCall}>("/api/live",{action:"queue",id:request.current.id,agentId:agent.id,phone,name:contactName,confirmed,...(callerId ? {callerId} : {}),...(whatsapp ? {whatsapp} : {}),...(visits ? {visits} : {})});
-      if (result.call.status==="failed" && !result.call.hasReceipt) {
+      if (result.call.status==="failed" && !result.call.hasReceipt && !initialContact?.callbackId) {
         request.current={fingerprint:"",id:""};
         setConfirmed(false);
         setError(result.call.summary || "The carrier could not accept the call. Check your caller ID and try again.");
@@ -81,7 +81,7 @@ export function LiveDial({agent,live,close,onQueued,onNumbersChange,initialConta
     </> : <>
       <p className="bd-form-note">{agent.name} will place a real outbound call through your connected carrier. Carrier and AI usage charges may apply.</p>
       <form onSubmit={dial} className="bd-form">
-        <label>Contact name<input ref={contactNameInput} name="name" maxLength={100} required autoComplete="off" value={name} disabled={busy} onChange={event=>setName(event.target.value)}/></label>
+        <label>Contact name<input ref={contactNameInput} name="name" maxLength={100} required autoComplete="off" value={name} readOnly={!!initialContact?.callbackId} disabled={busy} onChange={event=>setName(event.target.value)}/></label>
         <label>Approved test number<select ref={phoneSelect} required value={phone} disabled={busy || !!initialContact} onChange={event=>{setPhone(event.target.value);setConfirmed(false);}}>
           <option value="">Choose a number</option>
           {numbers.map(number=><option key={number}>{number}</option>)}

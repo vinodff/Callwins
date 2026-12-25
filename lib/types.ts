@@ -96,9 +96,21 @@ export interface Campaign {
   retrySchedule?: {contactId:string; dueAt:string; attempt:number}[];
   pauseReason?: string;
 }
+export interface CallbackLead {
+  id:string;
+  agentId:string;
+  name:string;
+  phone:string;
+  source:string;
+  permissionAt:string;
+  automatic:boolean;
+  keyHash?:string;
+  callStatus?:LiveCall["status"];
+}
 export interface Workspace {
   profile: Profile; agents: Agent[]; contacts: Contact[]; calls: Call[]; campaigns: Campaign[]; leadSecret: string;
   liveCalls?: LiveCall[];
+  callbackLeads?: CallbackLead[];
   liveRecipients?: {numbers:string[]; proof:string};
   propertyFollowUps?: PropertyFollowUp[];
   propertyVisitSlots?: PropertyVisitSlot[];

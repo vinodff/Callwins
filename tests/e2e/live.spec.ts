@@ -2,6 +2,49 @@ import { expect, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import type { Workspace } from "../../lib/types";
 
+test("an opted-in lead stays pending until the operator confirms the same callback ID",async ({page})=>{
+  const phone="+919999999999",callerId="+918888888888";
+  let queued=false;
+  let callbackId="";
+  const access={enabled:true,canManageRecipients:true,fixedRecipient:true,numbers:[phone]};
+  await page.route("**/api/live/caller-ids",route=>route.fulfill({json:{callerIds:[callerId],defaultCallerId:callerId}}));
+  await page.route(/\/api\/live(?:\?|$)/,route=>{
+    const req=route.request();
+    const call={id:callbackId,phone,callerId,agentName:"Sample",agentId:"test",language:"Hindi",name:"CRM lead",transcript:[],
+      status:"queued",duration:0,hasReceipt:true,retryAt:0,createdAt:new Date().toISOString()};
+    if (req.method()==="GET") return route.fulfill({json:{...access,calls:queued ? [call] : []}});
+    expect(queued).toBe(false);
+    expect(req.postDataJSON()).toMatchObject({id:callbackId,phone,name:"CRM lead",confirmed:true,action:"queue"});
+    queued=true;
+    return route.fulfill({status:202,json:{call}});
+  });
+  await page.goto("/signup");
+  await page.getByRole("button",{name:"Try a demo workspace"}).click();
+  await expect(page).toHaveURL(/\/workspace/);
+  await page.goto("/workspace/leads");
+  await page.getByRole("button",{name:"Callbacks",exact:true}).click();
+  await page.getByLabel("Contact name").fill("CRM lead");
+  await page.getByLabel("Phone number").fill(phone);
+  await page.getByLabel("Lead source").selectOption("CRM");
+  await page.getByRole("checkbox",{name:/agreed to receive a callback/}).check();
+  await page.getByRole("button",{name:"Save callback request"}).click();
+  await expect(page.getByRole("article").filter({hasText:"CRM lead"})).toBeVisible();
+  const workspace=await (await page.request.get("/api/workspace")).json();
+  expect(workspace.callbackLeads).toHaveLength(1);
+  expect(workspace.callbackLeads[0].keyHash).toBeUndefined();
+  callbackId=workspace.callbackLeads[0].id;
+  await page.getByRole("button",{name:"Review live call"}).click();
+  const dial=page.getByRole("dialog");
+  await expect(dial.getByLabel("Approved test number")).toBeDisabled();
+  await expect(dial.getByLabel("Contact name")).not.toBeEditable();
+  expect(queued).toBe(false);
+  await dial.getByRole("checkbox").check();
+  await dial.getByRole("button",{name:"Place real call"}).click();
+  await expect(page).toHaveURL("/workspace/calls?live="+callbackId);
+  await expect(page.getByRole("dialog").getByRole("status")).toHaveText("Queued");
+  expect(queued).toBe(true);
+});
+
 test("a fixed pilot can only confirm the approved number and reopen a settled call",async ({page})=>{
   const phone="+919999999999",callerId="+918888888888",id="49fa1f29-a961-45cb-81f9-2bf9b24ac846";
   const access={enabled:true,canManageRecipients:true,fixedRecipient:true,numbers:[phone]};
