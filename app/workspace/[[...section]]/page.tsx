@@ -3,6 +3,8 @@ import { WorkspaceApp } from "../../../components/workspace/WorkspaceApp";
 import { isSection } from "../../../components/workspace/navigation";
 import "../../../components/workspace/workspace.css";
 
+export const metadata={robots:{index:false,follow:false}};
+
 export default async function WorkspacePage({ params }: { params: Promise<{ section?: string[] }> }) {
   const { section } = await params;
   const selected = section?.[0] ?? "overview";

@@ -4,6 +4,7 @@ import { SiteFooter, SiteHeader } from "../../components/public/SiteChrome";
 import styles from "../../components/public/PropertyDemo.module.css";
 
 export const metadata: Metadata = {
+  alternates:{canonical:"/site-visit-demo"},
   title: "Try a property call",
   description: "Explore how a CallWins property agent handles a site visit, a callback, or a question it needs to verify.",
 };

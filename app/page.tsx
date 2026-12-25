@@ -8,6 +8,8 @@ import { Walkthrough, PlatformDetails } from "../components/public/Walkthrough";
 import { HeroSample } from "../components/public/HeroSample";
 import propertyDemo from "../components/public/PropertyDemo.module.css";
 
+export const metadata={alternates:{canonical:"/"}};
+
 const questions=[
   ["How can I try a call?", "Create a workspace and save your first agent. You can then choose to practise a call and review its transcript."],
   ["Which languages are available?", "You can choose Hindi, English, Tamil, Telugu, Kannada, Malayalam, or Marathi. The voice library includes an opening line in each language."],

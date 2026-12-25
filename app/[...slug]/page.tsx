@@ -10,10 +10,10 @@ import { WorkflowPreview } from "@/components/market/WorkflowPreview";
 import { Intro, IndexCards, Endcap, signup } from "@/components/market/Elements";
 import { Resources } from "@/components/market/Resources";
 import { flows, guides, industries, languages } from "@/lib/catalog";
+import { canonicalPath, pages } from "@/lib/public-paths";
 import "./market.css";
 
 type Params = { params: Promise<{ slug: string[] }> };
-const pages: Record<string,string> = { voices:"Voice library", pricing:"Pricing", industries:"Industry templates", languages:"Languages", resources:"Resource library", docs:"Developer guide", api:"Developer guide", contact:"Contact", "partners/apply":"Partner application", partners:"Partners", agency:"Agency services", glossary:"Glossary", compare:"Compare calling workflows", blog:"Guides", privacy:"Privacy notice", terms:"Terms of use", refunds:"Billing & refunds", "free-ai-voice-agent":"Try a voice agent" };
 function resolvePage(slug: string[]) {
   const [section,id] = slug;
   if(slug.length===2 && section==="product" && Object.hasOwn(flows,id)) return flows[id as keyof typeof flows].title;
@@ -24,7 +24,10 @@ function resolvePage(slug: string[]) {
   return Object.hasOwn(pages,path) ? pages[path] : undefined;
 }
 export async function generateMetadata({params}: Params): Promise<Metadata> {
-  return {title:resolvePage((await params).slug) || "Page unavailable"};
+  const {slug}=await params;
+  const title=resolvePage(slug);
+  if (!title) return {title:"Page unavailable",robots:{index:false}};
+  return {title,alternates:{canonical:canonicalPath(slug.join("/"))}};
 }
 function Content({slug}: {slug:string[]}) {
   const [section,id]=slug;

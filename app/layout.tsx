@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { publicOrigin } from "../lib/public-paths";
 import { Analytics } from "@vercel/analytics/next";
 import "@fontsource-variable/dm-sans";
 import "@fontsource/instrument-serif/latin-400.css";
@@ -6,6 +7,7 @@ import "@fontsource/instrument-serif/latin-400-italic.css";
 import "./globals.css";
 
 export const metadata: Metadata = {
+  metadataBase:new URL(publicOrigin),
   title: { default: "CallWins · AI voice agents for Indian business", template: "%s · CallWins" },
   description: "Design multilingual voice agents, organise calling campaigns, and review every conversation in one workspace.",
   // favicon.svg in the same folder wraps a 1.3 MB raster, so it is deliberately not linked.
