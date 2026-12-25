@@ -44,6 +44,8 @@ export interface LiveCallReview { summary:string; nextStep:string; outcome:"inte
 export interface LiveCarrierCharge { amountMinor:number; currency:"INR" | "USD"; billableSeconds:number }
 export interface LiveCall {
   id: string;
+  campaignId?:string;
+  campaignName?:string;
   agentId: string;
   agentName: string;
   language: Language;
@@ -67,7 +69,7 @@ export interface LiveCall {
   gatewayId?: string;
   gatewayProof?: string;
 }
-export type LiveCallView = Pick<LiveCall, "id" | "agentId" | "agentName" | "language" | "name" | "phone" | "callerId" | "createdAt" | "status" | "duration" | "transcript" | "summary" | "review" | "carrierCharge"> & {
+export type LiveCallView = Pick<LiveCall, "id" | "campaignId" | "campaignName" | "agentId" | "agentName" | "language" | "name" | "phone" | "callerId" | "createdAt" | "status" | "duration" | "transcript" | "summary" | "review" | "carrierCharge"> & {
   hasReceipt:boolean;
   retryAt:number;
 };

@@ -22,7 +22,11 @@ Open [CallWins](http://127.0.0.1:3000) and choose **Create a workspace** to star
 
 The PostgreSQL migrations scope workspace access to the authenticated owner. The application also supports SQLite for development. [Supabase PKCE documentation](https://supabase.com/docs/guides/auth/sessions/pkce-flow) · [Supabase Google setup](https://supabase.com/docs/guides/auth/social-sign-in/auth-google)
 
-## Process campaigns with the browser closed
+## Live bulk campaigns
+
+Verified operators can create, review, start, pause and cancel [live campaigns](HOSTED-VOICE.md#live-bulk-campaigns). The hosted scheduler uses Supabase and the same Vobiz gateway as single calls. Each recipient must already be approved. Existing practice campaigns remain isolated.
+
+## Process practice campaigns with the browser closed
 
 Set `TAALPOST_CAMPAIGN_WORKER=1` in `.env.local`, restart the app, and run `npm run worker` in a second terminal. Run a single worker process against the same database. It uses persisted campaign settings and works through pending calls and due retries. When the worker is disabled, the open workspace processes campaign simulations.
 

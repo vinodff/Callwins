@@ -179,7 +179,8 @@ export function LiveHistory({enabled,calls,visibleCalls,setCalls,detail,selectDe
       <h4>Call transcript</h4>{call.transcript.length ? <ol className="bd-transcript">{call.transcript.map((line,i)=><li key={i}><b>{line.speaker}</b><p>{line.text}</p></li>)}</ol> : <p className="bd-form-note">The call transcript is not available yet.</p>}
       {error?.callId===call.id && <div className="bd-alert" role="alert">{error.message}</div>}
       {enabled && call.hasReceipt && <Button secondary busy={busy || autoRefreshing} onClick={()=>void action("refresh")}><RefreshCw size={15}/>Refresh carrier status</Button>}
-      {enabled && !call.hasReceipt && (call.status==="unconfirmed" || (call.status==="submitting" && call.retryAt<=now)) && <div className="bd-form"><p className="bd-form-note">The carrier receipt is unconfirmed. Retrying sends the same request ID and may place the call if the carrier has not received it.</p>
+      {call.campaignName && <p className="bd-form-note">Campaign · {call.campaignName}</p>}
+      {enabled && !call.campaignId && !call.hasReceipt && (call.status==="unconfirmed" || (call.status==="submitting" && call.retryAt<=now)) && <div className="bd-form"><p className="bd-form-note">The carrier receipt is unconfirmed. Retrying sends the same request ID and may place the call if the carrier has not received it.</p>
         {!retryOpen ? <div><Button secondary onClick={()=>setRetryOpen(true)}>Retry existing request</Button></div> : <div className="bd-actions"><Button secondary onClick={()=>setRetryOpen(false)}>Cancel</Button><Button busy={busy || autoRefreshing} onClick={()=>void action("retry")}>Confirm retry to {call.phone}</Button></div>}</div>}
     </div></Modal>}</section>;
 }

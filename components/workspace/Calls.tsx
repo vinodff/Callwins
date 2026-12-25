@@ -8,7 +8,7 @@ import { matchesContactSearch, SearchBox } from "./Records";
 import { LiveHistory, liveStatusLabel } from "./LiveCalls";
 import { api, messageOf } from "./http";
 
-function setConversationParam(key:"call" | "live" | "campaign" | "mode",value:string) {
+function setConversationParam(key:"call" | "live" | "campaign" | "mode" | "liveCampaign",value:string) {
   const url=new URL(window.location.href);
   if (key!=="campaign") {
     url.searchParams.delete("call");
@@ -17,6 +17,7 @@ function setConversationParam(key:"call" | "live" | "campaign" | "mode",value:st
   if (value) url.searchParams.set(key,value);
   else url.searchParams.delete(key);
   if (key==="mode" || key==="live") url.searchParams.delete("campaign");
+  if (key==="mode" || key==="campaign" || key==="call") url.searchParams.delete("liveCampaign");
   if (key==="call" || key==="campaign") url.searchParams.set("mode","practice");
   if (key==="live") url.searchParams.delete("mode");
   window.history.replaceState(null,"",url);
@@ -25,6 +26,7 @@ function setConversationParam(key:"call" | "live" | "campaign" | "mode",value:st
 export function Calls({ data,liveEnabled }: PanelProps & {liveEnabled:boolean}) {
   const params=useSearchParams();
   const campaign=params.get("campaign") || "";
+  const liveCampaign=params.get("liveCampaign") || "";
   const detail=params.get("call") || "";
   const liveDetail=detail ? "" : params.get("live") || "";
   const practice=!!detail || (!liveDetail && (params.get("mode")==="practice" || !!campaign));
@@ -56,11 +58,11 @@ export function Calls({ data,liveEnabled }: PanelProps & {liveEnabled:boolean}) 
   const activeCampaign=data.campaigns.some(c=>c.id===campaign) ? campaign : "";
   const matchesText = (call:Call | LiveCallView,extra:string) => matchesContactSearch(call.name,call.phone,query) || `${call.agentName} ${call.summary || ""} ${extra}`.toLowerCase().includes(query) || call.transcript.some(line=>line.text.toLowerCase().includes(query));
   const filtered = practice ? data.calls.filter(c => (!outcome || c.outcome === outcome) && (!direction || c.direction === direction) && (!activeCampaign || c.campaignId === activeCampaign) && matchesText(c,c.leadSource || c.source)).sort((a,b) => b.createdAt.localeCompare(a.createdAt)) : [];
-  const visibleLive = practice ? [] : liveCalls.filter(c => (!outcome || outcome===`live:${c.status}`) && matchesText(c,`${liveStatusLabel[c.status]} ${c.callerId || ""} ${c.review?.summary || ""} ${c.review?.nextStep || ""}`));
+  const visibleLive = practice ? [] : liveCalls.filter(c => (!liveCampaign || c.campaignId===liveCampaign) && (!outcome || outcome===`live:${c.status}`) && matchesText(c,`${liveStatusLabel[c.status]} ${c.campaignName || ""} ${c.callerId || ""} ${c.review?.summary || ""} ${c.review?.nextStep || ""}`));
   const call = data.calls.find(c => c.id === detail);
   const hasResults=filtered.length>0 || visibleLive.length>0;
   const hasHistory=practice ? data.calls.length>0 : liveCalls.length>0;
-  const filteredView=!!(search || outcome || direction || activeCampaign);
+  const filteredView=!!(search || outcome || direction || activeCampaign || liveCampaign);
   function resetFilters() {
     setSearch("");
     setOutcome("");
@@ -69,6 +71,7 @@ export function Calls({ data,liveEnabled }: PanelProps & {liveEnabled:boolean}) 
   function clearFilters() {
     resetFilters();
     if (practice && campaign) setConversationParam("campaign","");
+    if (!practice && liveCampaign) setConversationParam("liveCampaign","");
   }
   function showPractice(show:boolean) {
     if (practice===show) return;
@@ -80,7 +83,7 @@ export function Calls({ data,liveEnabled }: PanelProps & {liveEnabled:boolean}) 
     const transcript=(c:Call | LiveCallView)=>c.transcript.map(line=>`${line.speaker}: ${line.text}`).join("\n");
     const rows=[
       ...filtered.map(c=>({date:c.createdAt,cells:[c.name,c.phone,c.agentName,c.direction,c.language,outcomeLabel[c.outcome],c.createdAt,c.duration,c.leadSource || c.source,"Simulated",c.summary,"",transcript(c),"","",""]})),
-      ...visibleLive.map(c=>({date:c.createdAt,cells:[c.name,c.phone,c.agentName,"outbound",c.language,liveStatusLabel[c.status],c.createdAt,c.duration,"Live test","Live",c.summary || "",c.callerId || "",transcript(c),c.review?.summary || "",c.review?.nextStep || "",c.review?.outcome || ""]})),
+      ...visibleLive.map(c=>({date:c.createdAt,cells:[c.name,c.phone,c.agentName,"outbound",c.language,liveStatusLabel[c.status],c.createdAt,c.duration,c.campaignName || "Live test","Live",c.summary || "",c.callerId || "",transcript(c),c.review?.summary || "",c.review?.nextStep || "",c.review?.outcome || ""]})),
     ].sort((a,b)=>b.date.localeCompare(a.date));
     downloadCsv("callwins-conversations.csv",[["Contact","Phone","Agent","Direction","Language","Outcome or status","Date","Seconds","Source","Mode","Summary","Caller ID","Transcript","AI call notes","Next step","Caller response"],...rows.map(row=>row.cells)]);
   }
@@ -93,6 +96,9 @@ export function Calls({ data,liveEnabled }: PanelProps & {liveEnabled:boolean}) 
       <div className="bd-tools"><SearchBox value={search} onChange={setSearch} placeholder="Search conversations"/><select aria-label={practice ? "Filter by outcome" : "Filter by status"} value={outcome} onChange={e => setOutcome(e.target.value)}><option value="">All results</option>{practice ? outcomes.map(o => <option key={o} value={o}>{outcomeLabel[o]}</option>) : Object.entries(liveStatusLabel).map(([value,label])=><option key={value} value={`live:${value}`}>{label}</option>)}</select>
     {practice && <select aria-label="Filter by direction" value={direction} onChange={e => setDirection(e.target.value as Direction | "")}><option value="">All directions</option><option value="inbound">Inbound</option><option value="outbound">Outbound</option></select>}
     {practice && data.campaigns.length > 0 && <select aria-label="Filter by campaign" value={activeCampaign} onChange={e => setConversationParam("campaign",e.target.value)}><option value="">All campaigns</option>{data.campaigns.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select>}
+    {!practice && (liveCampaign || liveCalls.some(c=>c.campaignId)) && <select aria-label="Filter by live campaign" value={liveCampaign} onChange={e=>setConversationParam("liveCampaign",e.target.value)}>
+      <option value="">All live campaigns</option>{[...new Map(liveCalls.filter(c=>c.campaignId).map(c=>[c.campaignId,c.campaignName]))].map(([id,name])=><option key={id} value={id}>{name}</option>)}
+    </select>}
     {filteredView && <button type="button" className="bd-textlink" onClick={clearFilters}>Clear filters</button>}</div></div>
     {!practice && historyLoading && <p className="bd-form-note" role="status">Loading live calls…</p>}
     {!practice && historyError && <div className="bd-alert" role="alert">{historyError} <button type="button" className="bd-textlink" onClick={loadHistory}>Retry loading live calls</button></div>}

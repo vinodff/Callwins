@@ -44,6 +44,10 @@ export async function expireJobs() {
     {status:"failed",summary:"Carrier confirmation expired. Check the call record before trying again."} : undefined);
 }
 
+export async function lineBusy() {
+  return !!(await firstRow(await remoteAdminRequest(table+"?select=id&status=in.(queued,ringing,connected)&limit=1","GET")));
+}
+
 export async function reserveJob(job:Pick<HostedJob,"id"|"input"|"fingerprint">, key:string) {
   await expireJobs();
   const result=await remoteAdminRequest(table,"POST",{...job,request_key:key,created:Date.now(),status:"queued"});

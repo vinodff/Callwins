@@ -3,6 +3,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { upgradeWebSocket, waitUntil } from "@vercel/functions";
 import { remoteAdminUpdate } from "../lib/remote";
 import { hostedResultTarget, saveHostedResult } from "./workspace";
+import { authorizeCampaignDial } from "./campaigns";
 import { fetchVobizCharge } from "./carrier-charge";
 import { listVobizCallerIds } from "./carrier-numbers";
 import {
@@ -44,7 +45,16 @@ async function payload(request:Request, form=false):Promise<Record<string,unknow
   catch {throw new RequestError(400,"Invalid JSON.");}
 }
 
-async function dispatch(config:Config,id:string,input:JobInput) {
+async function dispatch(config:Config,id:string,input:JobInput,target:ReturnType<typeof hostedResultTarget>) {
+  if (target?.campaignId) {
+    try {
+      await authorizeCampaignDial(target.owner,target.campaignId,target.id,input.phone,input.agentId,input.callerId);
+    } catch {
+      const stopped=await changeJob(id,r=>r.status==="queued" ? {status:"failed",summary:"Campaign checks stopped this call before dialing."} : undefined);
+      await syncResult(stopped,config);
+      return;
+    }
+  }
   try {
     const response=await dispatchCall(config,input,id,(key,purpose)=>callback(config,key,purpose),limitSeconds,fetch);
     if (response.status>=400 && response.status<500) {
@@ -75,7 +85,8 @@ async function queue(request:Request,config:Config,route:string) {
   if (input.followup && !config.runFollowup) throw new RequestError(422,"Follow-ups are unavailable.","followup_unconfigured");
   if (!config.enabledLanguages?.includes(input.language)) throw new RequestError(422,"Voice unavailable.","voice_unconfigured");
   const resultToken=request.headers.get("x-callwins-result") ?? undefined;
-  if (resultToken!==undefined && !hostedResultTarget(resultToken,key,input.phone,input.agentId)) {
+  const target=hostedResultTarget(resultToken,key,input.phone,input.agentId);
+  if (resultToken!==undefined && !target) {
     throw new RequestError(403,"Invalid call binding.");
   }
   const encoded=JSON.stringify({...input,resultToken});
@@ -89,7 +100,7 @@ async function queue(request:Request,config:Config,route:string) {
   const lines=await listVobizCallerIds(config.authId,config.authToken,fetch);
   if (!lines.includes(input.callerId || config.from)) throw new RequestError(422,"Line unavailable.","caller_id_unavailable");
   const job=await reserveJob({id:randomUUID(),input:encoded,fingerprint},key);
-  if (job.created) waitUntil(dispatch(config,job.id,input).catch(()=>console.error("Carrier receipt update failed.")));
+  if (job.created) waitUntil(dispatch(config,job.id,input,target).catch(()=>console.error("Carrier receipt update failed.")));
   return json({id:job.id},202);
 }
 

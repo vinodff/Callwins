@@ -54,7 +54,7 @@ function contactFor(state: Workspace, name: unknown, phone: unknown): Contact {
   }
   return contact;
 }
-function customFields(input:unknown):Record<string,string> {
+export function customFields(input:unknown):Record<string,string> {
   if (input === undefined) return {};
   const entries = Object.entries(record(input));
   if (entries.length > 30) throw new ApiError("Use at most 30 custom columns.");
@@ -146,7 +146,7 @@ export function intakePropertyEnquiry(state:Workspace,agentId:string,data:Record
   receipts.push({agentId,key,fingerprint,followUpId:followUp.id});
   return {id:followUp.id,created:true};
 }
-function settings(campaign: Campaign, data: Record<string, unknown>) {
+export function settings(campaign:Pick<Campaign,"channels"|"startHour"|"endHour"|"days"|"holidays"|"retryDelays"|"retrySchedule"|"pending"|"completed"|"status">, data: Record<string, unknown>) {
   if (data.channels !== undefined) campaign.channels = integer(data.channels, "Channels", 1, 25);
   if (data.startHour !== undefined) campaign.startHour = integer(data.startHour, "Opening hour", 0, 23);
   if (data.endHour !== undefined) campaign.endHour = integer(data.endHour, "Closing hour", 1, 24);

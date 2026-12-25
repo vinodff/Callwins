@@ -59,7 +59,7 @@ function readId(value:unknown) {
   if (typeof value!=="string" || !requestIdPattern.test(value)) throw new ApiError("Supply a valid call request ID.");
   return value.toLowerCase();
 }
-function gatewayKey(owner:string, id:string) {
+export function gatewayKey(owner:string, id:string) {
   const digest=createHash("sha256").update(JSON.stringify([owner,id])).digest();
   digest[6]=(digest[6] & 15) | 64;
   digest[8]=(digest[8] & 63) | 128;
@@ -69,6 +69,7 @@ function gatewayKey(owner:string, id:string) {
 export function presentLiveCall(c:LiveCall,owner?:string):LiveCallView {
   const {id,agentId,agentName,language,name,phone,callerId,createdAt,status,duration,transcript,summary}=c;
   return {id,agentId,agentName,language,name,phone,callerId,createdAt,status,duration:conversationDuration(status,duration),transcript,summary,
+    ...(c.campaignId ? {campaignId:c.campaignId,campaignName:c.campaignName} : {}),
     review:readCallReview(c.review) ?? undefined,carrierCharge:owner ? readVerifiedCarrierCharge(owner,c) : undefined,
     hasReceipt:!!c.gatewayId,retryAt:c.dispatchLeaseUntil};
 }
@@ -108,7 +109,8 @@ function validateDestination(state:Workspace,owner:string,phone:string) {
   if (!readRecipients(owner,state).includes(phone)) throw new ApiError("Choose an approved test number or add one before calling.",403);
   ensureContactAllowsCalls(state,phone);
 }
-export async function submitLiveCall(user:LiveOperator, input:Record<string,unknown>, update:WorkspaceChange, send:typeof fetch=fetch) {
+export async function submitLiveCall(user:LiveOperator, input:Record<string,unknown>, update:WorkspaceChange, send:typeof fetch=fetch,
+  campaign?:{id:string;name:string;brief:string}) {
   requireOperator(user);
   if (input.confirmed!==true) throw new ApiError("Confirm that you want to place a real phone call.");
   const id=readId(input.id);
@@ -124,6 +126,7 @@ export async function submitLiveCall(user:LiveOperator, input:Record<string,unkn
     const jobs=state.liveCalls ??= [];
     const existing=jobs.find(c=>c.id.toLowerCase()===id);
     if (existing) {
+      if (existing.campaignId!==campaign?.id) throw new ApiError("Manage this call from its campaign.",409);
       if (!retry && (existing.phone!==phone || existing.agentId!==agentId || existing.name!==name || existing.callerId!==callerId ||
         !!existing.followup?.whatsapp!==whatsapp || !!existing.followup?.visits!==visits)) throw new ApiError("This request ID belongs to a different call.",409);
       if (existing.gatewayId || terminal(existing.status)) return false;
@@ -151,7 +154,8 @@ export async function submitLiveCall(user:LiveOperator, input:Record<string,unkn
     if (shop===null || (shop && property)) throw new ApiError("Check this agent's approved business details before calling.");
     if ((whatsapp || visits) && (!process.env.TAALPOST_CALL_ACTIONS_URL || !["English","Hindi","Telugu"].includes(agent.language) ||
        (whatsapp && !whatsAppEnabled(user.id)) || (visits && !property))) throw new ApiError("Set up the selected follow-ups before starting the call.",409);
-    jobs.unshift({id,agentId:agent.id,agentName:agent.name,language:agent.language,brief:agent.brief,name:name!,phone:phone!,callerId,property,shop,
+    jobs.unshift({id,agentId:agent.id,agentName:agent.name,language:agent.language,brief:campaign?.brief ?? agent.brief,name:name!,phone:phone!,callerId,property,shop,
+      ...(campaign ? {campaignId:campaign.id,campaignName:campaign.name} : {}),
       ...((whatsapp || visits) ? {followup:{whatsapp,visits,expires:Date.now()+18*60_000}} : {}),
       createdAt:new Date().toISOString(),status:"submitting",duration:0,transcript:[],dispatchLeaseUntil:Date.now()+20000,dispatchAttempt:attempt});
   });
@@ -163,7 +167,7 @@ export async function submitLiveCall(user:LiveOperator, input:Record<string,unkn
     const followup=grant && {token:signAction("call-action",grant),whatsapp:grant.whatsapp,visits:grant.visits};
     const hosted=gatewayUrl().href===process.env.TAALPOST_GATEWAY_PUBLIC_URL?.replace(/\/$/,"")+"/api/voice/jobs";
     const resultToken=hosted && requestIdPattern.test(user.id)
-      ? signAction("hosted-result",{owner:user.id,id:call.id,phone:call.phone,agentId:call.agentId}) : undefined;
+      ? signAction("hosted-result",{owner:user.id,id:call.id,phone:call.phone,agentId:call.agentId,campaignId:campaign?.id}) : undefined;
     const result=await queueCarrierCall({requestId:gatewayKey(user.id,call.id),resultToken,agentId:call.agentId,language:call.language,brief:call.brief,contactName:call.name,phone:call.phone,callerId:call.callerId,property:call.property,shop:call.shop,followup},send);
     if (!jobIdPattern.test(result.id)) throw new ApiError("The carrier returned an invalid job ID.",502);
     receiptId=result.id;
@@ -226,10 +230,11 @@ function mergeReport(owner:string,row:LiveCall,report:ReturnType<typeof parseRep
 export function hostedResultTarget(token:unknown,key:string,phone:string,agentId:string) {
   const value=readAction("hosted-result",token);
   if (!value) return;
-  const {owner,id,phone:to,agentId:agent}=record(value);
+  const {owner,id,phone:to,agentId:agent,campaignId}=record(value);
   if (typeof owner!=="string" || !requestIdPattern.test(owner) || typeof id!=="string" || !requestIdPattern.test(id) ||
     to!==phone || agent!==agentId || gatewayKey(owner,id)!==key) return;
-  return {owner,id,phone,agentId};
+  if (campaignId!==undefined && (typeof campaignId!=="string" || !requestIdPattern.test(campaignId))) return;
+  return {owner,id,phone,agentId,...(campaignId ? {campaignId} : {})};
 }
 
 export function saveHostedResult(state:Workspace,target:NonNullable<ReturnType<typeof hostedResultTarget>>,gatewayId:string,input:unknown,review?:LiveCall["review"]) {
