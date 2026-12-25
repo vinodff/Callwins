@@ -5,7 +5,7 @@ import { readPropertyProject } from "../lib/property-data";
 import { readShopFacts } from "../lib/shop-facts";
 import { readProductFacts, type ProductFacts } from "../lib/product-facts";
 import { createRoomTone } from "./room-tone";
-import { listenerCue, productClosing } from "./product-dialogue";
+import { attentionCue, hesitationCue, listenerCue, productClosing, productOpening, teluguIdentity } from "./product-dialogue";
 import { isRoomTone, languages, type Language, type PropertyProject, type RoomTone, type ShopFacts } from "../lib/types";
 import { callbackRunner, createCallFollowupDialogue, readCallFollowupGrant, type CallFollowupGrant, type RunCallFollowup } from "./call-followup";
 import { languageSwitchLine, openingLine, readCallLanguageRequest, refusalGoodbye, repeatLine, unheardGoodbye } from "./conversation-style";
@@ -114,9 +114,8 @@ export function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, app
   let roomTimer:ReturnType<typeof setInterval>|undefined;
   let audioUntil=0;
   let language=input.language;
-  const greeting=()=>input.product && language==="Telugu"
-    ? "హాయ్, నేను "+input.product.name+" ఏఐ అసిస్టెంట్‌ని. ఓ నిమిషం మాట్లాడొచ్చా?"
-    : input.shop ? shopOpeningLine(language,input.shop.name) : openingLine(language,input.property?.name ?? input.product?.name);
+  const greeting=()=>input.product ? productOpening(language,input.product)
+    : input.shop ? shopOpeningLine(language,input.shop.name) : openingLine(language,input.property?.name);
   const actionDialogue=()=>createCallFollowupDialogue(language,input.followup ?? {token:"",whatsapp:false,visits:false},
     runFollowup ?? (async()=>({status:"unavailable"})));
   let followup=actionDialogue();
@@ -129,9 +128,13 @@ export function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, app
   let repeatTimer: ReturnType<typeof setTimeout> | undefined;
   let interruptionTimer:ReturnType<typeof setTimeout>|undefined;
   let shortCue=false;
+  let promptedAfterPause=false;
   let awaitingTranscript = false;
   let askedToRepeat = false;
   let turns = JSON.parse(job.transcript) as Turn[];
+  // Only a carrier playback checkpoint confirms an introduction. Do not infer it
+  // from synthesis starting, or forget it when the short history rolls over.
+  let introduced=turns.some(turn=>turn.speaker==="Agent");
   const startTimer = setTimeout(() => end(true),8_000);
   const lifetime = setTimeout(() => end(false),limit*1000);
   function command(value: Record<string, unknown>) {
@@ -196,8 +199,10 @@ export function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, app
       const reply=!initial ? followup?.(continuation ?? turns.at(-1)?.text ?? "",signal) : undefined;
       const actionReply=reply instanceof Promise ? await reply : reply;
       if (closed || signal.aborted) return;
-      const text=initial || actionReply?.text || await speech.reply({language,brief:input.brief,history:turns.map((t,index)=>({role:t.speaker==="Agent" ? "assistant" : "user",content:index===turns.length-1 ? continuation ?? t.text : t.text})),context},signal);
+      const answer=initial || actionReply?.text || await speech.reply({language,brief:input.brief,history:turns.map((t,index)=>({role:t.speaker==="Agent" ? "assistant" : "user",content:index===turns.length-1 ? continuation ?? t.text : t.text})),context},signal);
       if (closed || signal.aborted) return;
+      const identity=!initial && !introduced && language==="Telugu" && input.product ? teluguIdentity(input.product) : "";
+      const text=identity && !answer.includes(identity) ? identity+" "+answer : answer;
       if (!text.trim() || text.length>8000) throw Error("Invalid speech response");
       let sent=0;
       for await (const bytes of speech.synthesize(text,language,signal,input.product ? "conversational" : undefined)) {
@@ -239,8 +244,8 @@ export function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, app
             awaitingTranscript=true;
             // A short "hmm" often means keep going. Sustained speech or a
             // meaningful final transcript still clears the carrier buffer.
-            shortCue=!!input.product && !input.followup && !!(generation || waiting) && turns.some(t=>t.speaker==="Agent");
-            if (shortCue) interruptionTimer=setTimeout(()=>{shortCue=false;interrupt();},240);
+            shortCue=!!input.product && (!introduced || !input.followup) && !!(generation || waiting);
+            if (shortCue) interruptionTimer=setTimeout(()=>{shortCue=false;interrupt();},introduced ? 240 : 550);
             else interrupt();
           },
           onSpeechEnd:() => {
@@ -253,7 +258,7 @@ export function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, app
               if (shortCue) {shortCue=false;return;}
               if (askedToRepeat) {sayGoodbye(unheardGoodbye(language)); return;}
               askedToRepeat=true;
-              const retry=turns.some(turn=>turn.speaker==="Agent") ? repeatLine(language) : greeting();
+              const retry=introduced ? repeatLine(language) : greeting();
               void speak(retry);
             },1500);
           },
@@ -265,14 +270,28 @@ export function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, app
               clearTimeout(repeatTimer);
               awaitingTranscript=false;
               askedToRepeat=false;
-              const listening=shortCue && listenerCue(text);
+              const attention=!!input.product && attentionCue(text);
+              const hesitation=attention && language==="Telugu" && hesitationCue(text);
+              const listening=(shortCue && listenerCue(text)) ||
+                (attention && !!(generation || waiting) && (!introduced || shortCue || hesitation));
               shortCue=false;
               if (listening) {add({speaker:"Contact",text});return;}
               interrupt();
               add({speaker:"Contact",text});
               const goodbye=refusalGoodbye(language,text) || (input.product &&
-                productClosing(language,text,turns.findLast(turn=>turn.speaker==="Agent")?.text));
+                productClosing(language,text,introduced ? turns.findLast(turn=>turn.speaker==="Agent")?.text : greeting()));
               if (goodbye) {sayGoodbye(goodbye); return;}
+              if (!introduced && attention) {void speak(greeting());return;}
+              // ASR may finalize "ఆ" separately from the rest of a sentence.
+              // The next speech start or transcript cancels this single prompt.
+              if (hesitation) {
+                if (!promptedAfterPause) repeatTimer=setTimeout(()=>{
+                  promptedAfterPause=true;
+                  void speak();
+                },900);
+                return;
+              }
+              promptedAfterPause=false;
               const preference=readCallLanguageRequest(text);
               if (preference && preference.language!==language && (!enabledLanguages || enabledLanguages.includes(preference.language))) {
                 recognitionVersion++;
@@ -280,7 +299,7 @@ export function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, app
                 language=preference.language;
                 followup=actionDialogue();
                 recognizer=openRecognition(recognitionVersion);
-                if (!turns.some(turn=>turn.speaker==="Agent")) void speak(greeting());
+                if (!introduced) void speak(greeting());
                 else if (preference.continuation) void speak(undefined,preference.continuation);
                 else void speak(languageSwitchLine(language));
                 return;
@@ -301,6 +320,7 @@ export function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, app
         if (typeof media.payload!=="string" || media.payload.length>22_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(media.payload)) throw Error("Invalid frame");
         if (!goodbyeTimer) recognizer.write(Buffer.from(media.payload,"base64"));
       } else if (event.event==="playedStream" && waiting && event.name===waiting.id) {
+        introduced=true;
         add({speaker:"Agent",text:waiting.text}); waiting.heard?.(); waiting=undefined;
         if (goodbyeTimer) finishGoodbye();
       } else if (event.event==="stop") {end(false);}

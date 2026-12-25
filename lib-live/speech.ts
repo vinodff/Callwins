@@ -155,6 +155,7 @@ export function createSpeechProvider(transports:Transports={}):SpeechProvider {
       if (product) {
         const answer=directProductReply(language,product,history);
         if (answer) return answer;
+        const last=history.findLast(t=>t.role==="assistant")?.content;
         // A model can select a saved answer. It cannot write new product facts.
         try {
           const response=await send(chatUrl,{
@@ -163,13 +164,13 @@ export function createSpeechProvider(transports:Transports={}):SpeechProvider {
               reasoning_effort:null,max_tokens:language===product.language ? 40 : 240,response_format:{type:"json_object"}}),
             signal:AbortSignal.any([signal,AbortSignal.timeout(3500)]),redirect:"error",
           });
-          if (!response.ok) return unknownProductAnswer(language,product);
+          if (!response.ok) return unknownProductAnswer(language,product,last);
           const result=await response.json();
           signal.throwIfAborted();
-          return selectedProductReply(language,product,result?.choices?.[0]?.message?.content);
+          return selectedProductReply(language,product,result?.choices?.[0]?.message?.content,last);
         } catch {
           signal.throwIfAborted();
-          return unknownProductAnswer(language,product);
+          return unknownProductAnswer(language,product,last);
         }
       }
       const lastTurn=history.at(-1);

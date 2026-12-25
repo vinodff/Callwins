@@ -30,6 +30,7 @@ export const topicKeys=Object.keys(productTopics) as ProductTopic[];
 export type ProductFacts={
   name:string;
   language:Language;
+  callReason?:string;
   answers:Partial<Record<ProductTopic,string>>;
 };
 
@@ -37,10 +38,14 @@ export type ProductFacts={
 // workspace JSON and at the gateway. Never fetch URLs or execute the answers.
 export function readProductFacts(value:unknown):ProductFacts|null {
   if (!value || typeof value!=="object" || Array.isArray(value)) return null;
-  const {name,language,answers}=value as Partial<ProductFacts>;
+  const {name,language,callReason,answers}=value as Partial<ProductFacts>;
   if (typeof name!=="string" || !name.trim() || name.length>80 || !language || !languages.includes(language) ||
       !answers || typeof answers!=="object" || Array.isArray(answers)) return null;
   const clean:ProductFacts={name:name.trim(),language,answers:{}};
+  if (callReason!==undefined) {
+    if (typeof callReason!=="string" || callReason.length>120) return null;
+    if (callReason.trim()) clean.callReason=callReason.trim().replace(/\s+/g," ");
+  }
   for (const key of Object.keys(answers)) {
     if (!Object.hasOwn(productTopics,key)) return null;
     const topic=key as ProductTopic;

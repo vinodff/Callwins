@@ -18,6 +18,9 @@ test("an owner can edit product topics, rehearse device follow-ups and turn room
   await player.evaluate(async (audio:HTMLAudioElement)=>{await audio.play();audio.pause();});
   await editor.getByLabel(/Use product answers/).check();
   await editor.getByLabel("Product name").fill("Example");
+  const reason=editor.getByLabel(/Reason for calling/);
+  await reason.fill("ప్రాక్టీస్ గురించి చెప్పాలని కాల్ చేశా.");
+  await expect(editor.getByText(/Opening.*Example ఏఐ.*ప్రాక్టీస్ గురించి.*మాట్లాడొచ్చా/)).toBeVisible();
   await editor.getByLabel("What the product does").fill("ప్రాక్టీస్ చేయొచ్చు.");
   const website=editor.getByRole("textbox",{name:"Website and how to find it"});
   await website.fill("ఎగ్జాంపుల్ డాట్ టెస్ట్.");
@@ -28,6 +31,14 @@ test("an owner can edit product topics, rehearse device follow-ups and turn room
   await editor.getByLabel("Install on Windows",{exact:true}).fill("సెటప్ ఫైల్ ఓపెన్ చేయండి.");
   await editor.getByText("Try a question without calling").click();
   const question=editor.getByLabel("Test question");
+  await question.fill("హలో");
+  await question.press("Enter");
+  await expect(editor.getByText(/మీకు వినిపిస్తోందా/)).toBeVisible();
+  await question.fill("మీరు ఎవరు? ఎందుకు ఫోన్ చేశారు?");
+  await question.press("Enter");
+  await question.fill("అది ఫస్ట్ చెప్పాలి కదా");
+  await question.press("Enter");
+  await expect(editor.getByText(/సారీ అండి/)).toBeVisible();
   await question.fill("డౌన్లోడ్ ఎలా?");
   await question.press("Enter");
   await expect(editor.getByText(/మీది విండోస్/)).toBeVisible();
@@ -41,6 +52,7 @@ test("an owner can edit product topics, rehearse device follow-ups and turn room
   await expect(room).toBeChecked();
   await expect(editor.getByRole("combobox",{name:"Background volume"})).toHaveValue("clear");
   await expect(website).toHaveValue("ఎగ్జాంపుల్ డాట్ టెస్ట్.");
+  await expect(reason).toHaveValue("ప్రాక్టీస్ గురించి చెప్పాలని కాల్ చేశా.");
   await room.uncheck();
   await expect(player).toHaveCount(0);
   await editor.getByRole("button",{name:"Save changes"}).click();

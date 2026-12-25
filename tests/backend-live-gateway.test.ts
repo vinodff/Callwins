@@ -125,14 +125,23 @@ test("product audio streams room tone only outbound and passes the saved facts t
     assert.equal(outgoing.length,320);
     assert.ok(outgoing.some(v=>v!==255));
     assert.match(g.fixture.spoken[0],/Sample ఏఐ/);
+    const callbacks=g.fixture.callbacks!;
+    callbacks.onSpeechStart();
+    callbacks.onSpeechEnd?.();
+    callbacks.onTranscript("యార్.");
+    callbacks.onTranscript("హలో.");
+    assert.deepEqual(g.fixture.prompts,[]);
+    assert.equal(g.fixture.spoken.length,1);
     ws.send(JSON.stringify({event:"playedStream",name:checkpoint.name}));
     ws.send(JSON.stringify({event:"media",media:{payload:"////"}}));
     await new Promise(resolve=>setTimeout(resolve,70));
     assert.equal(g.fixture.buffers.length,1);
-    g.fixture.callbacks!.onTranscript("డౌన్లోడ్ ఎలా?");
+    callbacks.onTranscript("ఆ.");
+    callbacks.onTranscript("అ.");
+    assert.deepEqual(g.fixture.prompts,[]);
+    callbacks.onTranscript("డౌన్లోడ్ ఎలా?");
     assert.deepEqual(g.fixture.context,{product});
     await waitForFrames(frames.length+3);
-    const callbacks=g.fixture.callbacks!;
     callbacks.onSpeechStart();
     callbacks.onSpeechEnd?.();
     callbacks.onTranscript("హ్మ్");
@@ -147,6 +156,58 @@ test("product audio streams room tone only outbound and passes the saved facts t
     ws.send(JSON.stringify({event:"stop"}));
     await ended;
     assert.deepEqual(g.fixture.buffers,[Buffer.from([255,255,255])]);
+  } finally {await g.gateway.close();}
+});
+test("a meaningful interruption gets the AI identity once, stale playback cannot confirm it and a refusal ends the call",async()=>{
+  const g=await start();
+  try {
+    const product={language:"Telugu",name:"Sample",callReason:"ప్రాక్టీస్ గురించి కాల్ చేశా.",answers:{overview:"Overview"}};
+    assert.equal((await g.submit(randomUUID(),{...input,language:"Telugu",product})).status,202);
+    const xml=await (await g.webhook(g.carrier[0].answer_url)).text();
+    const ws=new WebSocket(g.localUrl(xml.match(/<Stream[^>]*>([^<]+)/)![1],true));
+    await once(ws,"open");
+    const checkpoints:string[]=[];
+    const play=(n:number)=>ws.send(JSON.stringify({event:"playedStream",name:checkpoints[n-1]}));
+    const confirm=async(n:number)=>{
+      const count=g.fixture.buffers.length;
+      play(n);
+      // Consume one more frame on this socket before injecting the next transcript.
+      ws.send(JSON.stringify({event:"media",media:{payload:"////"}}));
+      const deadline=Date.now()+2000;
+      while(g.fixture.buffers.length===count && Date.now()<deadline) await new Promise(resolve=>setTimeout(resolve,10));
+      assert.equal(g.fixture.buffers.length,count+1);
+    };
+    ws.on("message",raw=>{
+      const event=JSON.parse(raw.toString());
+      if (event.event==="checkpoint") checkpoints.push(event.name);
+    });
+    const waitFor=async(n:number)=>{
+      const deadline=Date.now()+2000;
+      while(checkpoints.length<n && Date.now()<deadline) await new Promise(resolve=>setTimeout(resolve,10));
+      assert.equal(checkpoints.length,n);
+    };
+    ws.send(JSON.stringify({event:"start",start:{streamId:randomUUID(),callId:carrierId,mediaFormat:{encoding:"audio/x-mulaw",sampleRate:8000}}}));
+    await waitFor(1);
+    assert.match(g.fixture.spoken[0],/Sample ఏఐ.*ప్రాక్టీస్.*మాట్లాడొచ్చా/);
+    const recognition=g.fixture.callbacks!;
+    recognition.onSpeechStart();
+    recognition.onTranscript("ప్రైస్ ఎంత?");
+    await waitFor(2);
+    assert.match(g.fixture.spoken[1],/^నేను Sample ఏఐ.*Fixture response/);
+    await confirm(1);
+    recognition.onTranscript("వెబ్సైట్ ఏంటి?");
+    await waitFor(3);
+    assert.match(g.fixture.spoken[2],/^నేను Sample ఏఐ.*Fixture response/);
+    await confirm(3);
+    recognition.onTranscript("డౌన్లోడ్ ఎలా?");
+    await waitFor(4);
+    assert.equal(g.fixture.spoken[3],"Fixture response");
+    recognition.onTranscript("కాల్ చేయొద్దు");
+    await waitFor(5);
+    assert.equal(g.fixture.spoken[4],"సరేనండి, థాంక్స్.");
+    const ended=once(ws,"close");
+    play(5);
+    await ended;
   } finally {await g.gateway.close();}
 });
 test("property jobs authenticate, deduplicate and use the saved project during the call",async()=>{

@@ -3,7 +3,7 @@ import test from "node:test";
 import type { ChatTurn } from "../lib-live/speech";
 import { createSpeechProvider } from "../lib-live/speech";
 import { readProductFacts, type ProductFacts } from "../lib/product-facts";
-import { directProductReply, productClosing, productIntent, selectedProductReply } from "../lib-live/product-dialogue";
+import { directProductReply, productClosing, productIntent, productOpening, selectedProductReply } from "../lib-live/product-dialogue";
 import { createRoomTone, decodeMuLaw } from "../lib-live/room-tone";
 
 const product:ProductFacts={language:"Telugu",name:"నమూనా",answers:{
@@ -14,6 +14,59 @@ const product:ProductFacts={language:"Telugu",name:"నమూనా",answers:{
 const contact=(content:string):ChatTurn=>({role:"user",content});
 const answer=(content:string):ChatTurn=>({role:"assistant",content});
 const history=[answer("హలో అండి, నేను ఏఐ అసిస్టెంట్‌ని."),contact("దీన్ని ఎలా డౌన్లోడ్ చేసుకోవాలి?")];
+
+test("a fragmented Telugu opening, two hellos and feedback never select a pitch or support",async()=>{
+  let requests=0;
+  const provider=createSpeechProvider({env:{SARVAM_API_KEY:"fixture"},fetch:async()=>{requests++;throw Error("Unexpected request");}});
+  const profile={...product,callReason:"ఇంటర్వ్యూ ప్రాక్టీస్ గురించి చెప్పాలని కాల్ చేశా."};
+  const chat:ChatTurn[]=[];
+  const say=async(...fragments:string[])=>{
+    chat.push(...fragments.map(contact));
+    const reply=await provider.reply({language:"Telugu",brief:"",context:{product:profile},history:chat},AbortSignal.timeout(1000));
+    assert.ok(!reply.includes(profile.answers.support!) && !reply.includes(profile.answers.overview!));
+    chat.push(answer(reply));
+    return reply;
+  };
+  const opening=await say("యార్.");
+  assert.match(opening,/నమూనా ఏఐ.*ప్రాక్టీస్.*మాట్లాడొచ్చా/);
+  assert.match(await say("ఆ.","అ."),/చెప్పనా/);
+  const hello=await say("ఏవండీ.","ఆ.","హలో.");
+  assert.match(hello,/వినిపిస్తోందా/);
+  assert.notEqual(await say("హలో."),hello);
+  assert.match(await say("కాదు, మీరు ఎవరు? ఎందుకు ఫోన్ చేశారు?"),/నమూనా ఏఐ.*ప్రాక్టీస్/);
+  assert.match(await say("మరి అది ఫస్ట్ అది చెప్పకుండా అన్నీ చెప్తారండి."),/సారీ.*ముందే/);
+  assert.match(await say("అదే మళ్ళీ మళ్ళీ చెప్తున్నారు."),/సారీ/);
+  assert.equal(requests,0);
+});
+
+test("a real question, agreement, line check and correction have separate paths",()=>{
+  const opening=productOpening("Telugu",product);
+  const ask=(text:string,last=opening)=>directProductReply("Telugu",product,[answer(last),contact(text)]);
+  for (const text of ["అ","ఆ","ఏవండీ","హలో హలో","యార్","వినిపిస్తుందా?","hello?"]) {
+    assert.equal(productIntent([contact(text)]),undefined);
+    assert.ok(ask(text) && ask(text)!==product.answers.overview);
+  }
+  assert.equal(ask("ఆ, చెప్పండి."),product.answers.overview);
+  assert.equal(ask("సరే."),product.answers.overview);
+  assert.equal(ask("వద్దండి."),"సరేనండి, థాంక్స్.");
+  assert.match(ask("లేదు","మీకు వినిపిస్తోందా?")!,/ఇప్పుడు వినిపిస్తోందా/);
+  assert.match(ask("రోబో లాగా మాట్లాడుతున్నారు")!,/సింపుల్/);
+  assert.match(ask("అవును","మీకు వినిపిస్తోందా?")!,/మాట్లాడొచ్చా/);
+  assert.match(ask("ఏవండీ!")!,/చెప్పండి/);
+  assert.match(ask("మీరు ముందే చెప్పాలి కదా.")!,/సారీ/);
+  assert.match(ask("ఎవరండీ మీరు?")!,/ఏఐ/);
+  assert.equal(ask("హలో, ప్రైస్ ఎంత?"),product.answers.pricing);
+  assert.equal(ask("అది ఫస్ట్ చెప్పాలి కదా. డౌన్లోడ్ ఎలా?"),product.answers.download);
+  assert.equal(ask("ఆ, సపోర్ట్ ఎలా?"),product.answers.support);
+  assert.equal(ask("మళ్లీ చెప్పండి",product.answers.pricing),product.answers.pricing);
+  assert.doesNotMatch(selectedProductReply("Telugu",product,'{"topic":"clarify"}'),/హెల్ప్/);
+  for (const topic of ["unknown","support"]) {
+    assert.doesNotMatch(selectedProductReply("Telugu",product,JSON.stringify({topic}),product.answers.support),/హెల్ప్/);
+  }
+  assert.equal(readProductFacts({...product,callReason:"x".repeat(121)}),null);
+  assert.equal(readProductFacts({...product,callReason:"  test   line "})?.callReason,"test line");
+  assert.doesNotMatch(productOpening("Hindi",{...product,callReason:"telugu only"}),/telugu only/);
+});
 
 test("Telugu, mixed English and device follow-ups use approved answers with zero chat requests",async()=>{
   let calls=0;

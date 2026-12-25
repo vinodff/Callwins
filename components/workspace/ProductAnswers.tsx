@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { productTopics, topicKeys, type ProductFacts, type ProductTopic } from "../../lib/product-facts";
 import { languages, type Language } from "../../lib/types";
-import { directProductReply, productClosing } from "../../lib-live/product-dialogue";
+import { directProductReply, productOpening } from "../../lib-live/product-dialogue";
 import { refusalGoodbye } from "../../lib-live/conversation-style";
 import type { ChatTurn } from "../../lib-live/speech";
 import styles from "./PropertyWorkspace.module.css";
@@ -19,7 +19,8 @@ export function ProductAnswers({value,change}:{value:ProductFacts;change:(produc
   function preview() {
     if (!question.trim()) return;
     const turns:ChatTurn[]=[...history.slice(-8),{role:"user",content:question.trim()}];
-    const reply=refusalGoodbye(value.language,question) || productClosing(value.language,question) || directProductReply(value.language,value,turns);
+    const opening:ChatTurn={role:"assistant",content:productOpening(value.language,value)};
+    const reply=refusalGoodbye(value.language,question) || directProductReply(value.language,value,[opening,...turns]);
     setNeedsModel(!reply);
     if (reply) {
       setHistory([...turns,{role:"assistant",content:reply}]);
@@ -31,6 +32,11 @@ export function ProductAnswers({value,change}:{value:ProductFacts;change:(produc
     <p className="bd-form-note">Write short answers as you want them spoken. Use verified details, spell out web addresses for listeners and leave unknown topics blank.</p>
     <label>Product name<input required maxLength={80} value={value.name} onChange={e=>change({...value,name:e.target.value})}/></label>
     <label>Answer language<select value={value.language} onChange={e=>change({...value,language:e.target.value as Language})}>{languages.map(l=><option key={l}>{l}</option>)}</select></label>
+    {["Telugu","English","Hindi"].includes(value.language) && <>
+      <label>Reason for calling (optional)<input maxLength={120} value={value.callReason ?? ""} onChange={e=>change({...value,callReason:e.target.value})}/></label>
+      <p className="bd-form-note">Write one short sentence in {value.language}. The agent adds its AI introduction and asks if now is a good time.</p>
+      {value.name.trim() && <p className="bd-form-note"><b>Opening</b> · {productOpening(value.language,value)}</p>}
+    </>}
     <label>What the product does<textarea required maxLength={360} rows={3} value={value.answers.overview ?? ""} onChange={e=>update("overview",e.target.value)}/></label>
     <label>Answer topic<select value={topic} onChange={e=>setTopic(e.target.value as ProductTopic)}>
       {topicKeys.filter(key=>key!=="overview").map(key=><option key={key} value={key}>{productTopics[key]}{value.answers[key]?.trim() ? " ✓" : ""}</option>)}
