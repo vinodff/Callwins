@@ -97,7 +97,7 @@ test("live gateway authenticates and validates before reserving a call",async ()
     assert.equal((await g.webhook(g.carrier[0].ring_url,{CallUUID:randomUUID()})).status,403);
   } finally {await g.gateway.close();}
 });
-test("product audio streams room tone only outbound and passes the saved facts to the dialogue",async()=>{
+test("product audio keeps room tone outbound, handles a split thanks and hangs up after one played goodbye",async()=>{
   const g=await start();
   try {
     const product={language:"Telugu",name:"Sample",answers:{overview:"Approved overview."}};
@@ -152,9 +152,30 @@ test("product audio streams room tone only outbound and passes the saved facts t
     await waitForFrames(frames.length+3);
     assert.ok(frames.some(f=>f.event==="clearAudio"));
     assert.equal(g.fixture.prompts.at(-1),"విండోస్");
+    callbacks.onTranscript("Thank you.");
+    callbacks.onSpeechStart();
+    callbacks.onSpeechEnd?.();
+    callbacks.onTranscript("ఒక్క నిమిషం, ప్రైస్ ఎంత?");
+    assert.equal(g.fixture.prompts.at(-1),"ఒక్క నిమిషం, ప్రైస్ ఎంత?");
+    await new Promise(resolve=>setTimeout(resolve,720));
+    assert.ok(!g.fixture.spoken.some(line=>line.includes("బై")));
+    const beforeClosing=frames.length;
+    callbacks.onTranscript("ఓకే ఓకే నైస్ థ్యాంక్ యూ అండి.");
+    const deadline=Date.now()+2500;
+    const closingCheckpoint=()=>frames.slice(beforeClosing).find(f=>f.event==="checkpoint");
+    while(!closingCheckpoint() && Date.now()<deadline) await new Promise(resolve=>setTimeout(resolve,20));
+    assert.match(g.fixture.spoken.at(-1)!,/వెల్.*బై/);
+    const bye=closingCheckpoint();
+    assert.ok(bye);
+    assert.ok(!frames.some(f=>f.event==="stop"));
+    callbacks.onTranscript("అదేనండి, థ్యాంక్ యూ అండి, థ్యాంక్ యూ చెప్పినందుకు.");
+    callbacks.onTranscript("పడుకోండి, పడుకోండి.");
+    assert.equal(g.fixture.prompts.length,3);
+    assert.equal(g.fixture.spoken.filter(line=>line.includes("బై")).length,1);
     const ended=once(ws,"close");
-    ws.send(JSON.stringify({event:"stop"}));
+    ws.send(JSON.stringify({event:"playedStream",name:bye.name}));
     await ended;
+    assert.equal(frames.filter(f=>f.event==="stop").length,1);
     assert.deepEqual(g.fixture.buffers,[Buffer.from([255,255,255])]);
   } finally {await g.gateway.close();}
 });

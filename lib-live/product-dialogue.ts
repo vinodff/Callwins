@@ -15,12 +15,12 @@ const negative=/^(?:లేదు|లేదండి|వద్దు|వద్ద
 
 export function hesitationCue(input:string) {
   const text=clean(input);
-  return text.length<=30 && text.split(" ").every(word=>hesitation.test(word));
+  return text==="ఏ ఆ" || (text.length<=30 && text.split(" ").every(word=>hesitation.test(word)));
 }
 
 export function attentionCue(input:string) {
   const text=clean(input);
-  return text.length<=60 && (lineCheck.test(text) || text.split(" ").every(word=>attention.test(word) || hesitation.test(word)));
+  return text.length<=60 && (lineCheck.test(text) || hesitationCue(text) || text.split(" ").every(word=>attention.test(word) || hesitation.test(word)));
 }
 const setup=/download|install|setup|set up|డౌన్\s*లో[డద]|డౌన్లో|ఇన్?స్టా|ఇన్స్టా|సెటప్|సెట్ అప్|डाउनलोड|इंस्टॉल|सेटअप/u;
 const website=/web\s*site|domain|url\b|వెబ్\s*సైట|వెబ్ అడ్రస్|లింక్|लिंक|वेबसाइट|\blink\b/u;
@@ -75,8 +75,22 @@ export function unknownProductAnswer(language:Language,product:ProductFacts,last
 }
 
 const acknowledgment=/^(?:(?:ఓకే|ఓకె|సరే|సరేనండి|అండి|ఆ|హా|అవును|హ్మ్|హ్మ్మ్|ఉమ్|యా|రైట్|గాట్ ఇట్|అర్థమైంది|అర్ధమైంది|అర్థమయ్యింది|అర్ధమయ్యింది|అర్థం అయింది|క్లియర్|గుడ్|బాగుంది|బానే ఉంది|okay|ok|right|yeah|h+m+|got it|i see|understood) *)+$/u;
-const thanks=/^(?:(?:(?:థ|థ్య)ాం(?:క్స్|క్యూ|క్ యూ|క్ యు)|thanks|thank you|thankyou|చెప్పినందుకు|మీ టైమ్కి|చాలా|అండి|సరే|సరేనండి|ఓకే|ఓకె|అర్థమైంది|అర్ధమైంది|okay|ok|అంతే|బాయ్|బై|bye|goodbye|మరి|thats all) *)+$/u;
-const goodbyeCue=/థాం|థ్యాం|thank|బాయ్|బై|bye/u;
+// Recognize complete conversational endings. Any remaining question words
+// keep the turn open, even if it starts with a polite "thank you".
+const gratitude=/(?:^| )(?:(?:థ|థ్య)ాం(?:క్స్|క్ ?య[ూు])|ధన్యవాదాలు|thanks|thank ?(?:you|u)|thx)(?= |$)/gu;
+const farewell=/(?:^| )(?:బాయ్|బై|bye|goodbye|good night|గుడ్ నైట్|పడుకోండి|ఉంటా|ఉంటాను|ఉంటానండి|పెట్టేయండి|పెట్టెయ్యండి|(?:కాల్ )?(?:కట్|ఎండ్) చెయ్(?:యండి)?|(?:కాల్ )?(?:కట్|ఎండ్) చేయండి|hang up|end the call)(?= |$)/gu;
+const polite=/^(?:thanks|bye|నైస్|నైసు|nice|great|good|చెప్పినందుకు|చాలా|అండి|అండీ|అదేనండి|అదే|అవును|సార్|మేడం|ఓకే|ఓకె|సరే|సరేనండి|అర్థమైంది|అర్ధమైంది|అర్థమయ్యింది|అర్ధమయ్యింది|okay|ok|అంతే|అంతేనండి|మరి|ఇక|ఇంక|ఇప్పుడు|please|andi|sir|madam)$/u;
+
+export function productSignOff(input:string) {
+  const text=clean(input);
+  if (!text || text.length>260) return;
+  const words=text.replace(gratitude," thanks").replace(farewell," bye")
+    .replace(/(?:^| )(?:మీ టైమ్కి|a lot|so much|very much|that s all|thats all|got it|for explaining|for your time|వెరీ మచ్)(?= |$)/gu,"")
+    .trim().split(/ +/u);
+  if (!words.every(word=>polite.test(word))) return;
+  if (words.includes("bye")) return "bye";
+  if (words.includes("thanks")) return "thanks";
+}
 
 export function listenerCue(input:string) {
   const text=clean(input);
@@ -89,9 +103,9 @@ export function productClosing(language:Language,input:string,lastReply?:string)
   if (language==="Telugu" && permissionQuestion.test(lastReply ?? "") && negative.test(text)) return "సరేనండి, థాంక్స్.";
   if (language==="Telugu" && lastReply?.includes("ఇంకేమైనా డౌట్స్") &&
       /^(?:లేదు|లేదండి|ఇంకేం లేదు|ఇంకేం లేదండి|అంతే|no|no thanks|nothing else)$/u.test(text)) return "ఓకే అండి, బై!";
-  // Match a complete closing turn. "Thanks, but what does it cost?" is a question.
-  if (thanks.test(text) && goodbyeCue.test(text) && /బాయ్|బై|bye|అంతే|చెప్పినందుకు|అర్థమైంది|అర్ధమైంది|మీ టైమ్కి|thats all|thank.*thank/u.test(text)) {
-    if (language==="Telugu") return "ఓకే అండి, బై!";
+  const signOff=productSignOff(text);
+  if (signOff) {
+    if (language==="Telugu") return signOff==="thanks" ? "వెల్‌కమ్ అండి, బై!" : "సరేనండి, బై!";
     if (language==="Hindi") return "अच्छा जी, बाय!";
     if (language==="English") return "You’re welcome. Bye!";
   }
@@ -125,12 +139,60 @@ function pendingTurn(history:ChatTurn[]) {
   return "";
 }
 
+// Keep each substantive caller turn with the first answer that was played.
+// A line check or an acknowledgment must not replace the last product topic.
+function priorExchanges(history:ChatTurn[]) {
+  const current=history.findLastIndex(t=>t.role==="user" && !attentionCue(t.content));
+  const exchanges:{question:string;answer?:string}[]=[];
+  for (const turn of history.slice(0,Math.max(0,current))) {
+    if (turn.role==="assistant") {
+      const last=exchanges.at(-1);
+      if (last && !last.answer) last.answer=turn.content;
+      continue;
+    }
+    const question=clean(turn.content);
+    if (!attentionCue(question) && !listenerCue(question) && !again.test(question) &&
+        !productSignOff(question) && !/^(?:nice|నైస్|సరేనండి)(?: అండి)?$/u.test(question)) {
+      exchanges.push({question});
+    }
+  }
+  return exchanges;
+}
+
+const mcq=/\bm *c *q(?:s)?\b|multiple choice|ఎ(?:ం|మ్) *స[ీి] *క్య[ూు]|మల్టిపుల్ చాయిస్|एम *सी *क्यू/u;
+const differentMode=/ఇంటర్వ్యూ|మీటింగ్|డిస్కషన్|రెజ్యూ|\b(?:interview|meeting|resume|gd)\b|group discussion/u;
+const mcqExcluded=/(?:mcq|క్య[ూు]) (?:కాదు|వద్దు)|not (?:an? )?mcq/u;
+
+function mcqDetail(text:string):ProductTopic|undefined {
+  if (/మినిట|నిమిష|కట్ అవు|ఒక్కో ప్రశ్న|ఒక్కో క్వశ్చన్|\bminutes?\b|per (?:question|screenshot)/u.test(text)) return "mcqMinutes";
+  if (device(text)==="mobile" || /ఫోన్|ఫోను|\bphone\b|browser|బ్రౌజర్|वेबसाइट/u.test(text)) return "mcqMobile";
+  if (windows.test(text) || mac.test(text) || /desktop|laptop|డెస్క్?టాప్|ల్యాప్టాప్|స్టార్ట్|మొదలు|స్క్రీన్ ?షాట్|సెషన్|\bstart\b|screenshot|how do i use|ఎలా వాడ|ఎలా చేయాలి|^(?:మరి |అయితే )?ఎలా$/u.test(text)) return "mcqStart";
+}
+
+function mcqIntent(text:string,prior:string[]):ProductTopic|undefined {
+  if (mcqExcluded.test(text)) return;
+  const explicit=mcq.test(text);
+  if (!explicit && differentMode.test(text)) return;
+  if (setup.test(text) || /price|pricing|plan|ప్రైస్|ప్రైసిం|ప్లాన్|ధర|రూపాయ|expiry|ఎక్స్పై|free|ఫ్రీ/u.test(text)) return;
+  const detail=mcqDetail(text);
+  if (explicit) return detail ?? "mcq";
+  if (!detail) return;
+  // Carry the mode through related follow-ups ("on mobile?", "and on Mac?",
+  // "how many minutes?"). A new request ends that chain.
+  for (let i=prior.length-1;i>=0;i--) {
+    const previous=prior[i];
+    if (mcqExcluded.test(previous)) break;
+    if (mcq.test(previous)) return detail;
+    if (differentMode.test(previous) || setup.test(previous) || !mcqDetail(previous)) break;
+  }
+}
+
 // Only short, unambiguous questions bypass inference. A device already given
 // by the caller is useful during setup, never infer it from an agent's list.
-export function productIntent(history:ChatTurn[]):ProductTopic|undefined {
+export function productIntent(history:ChatTurn[],prior=priorExchanges(history)):ProductTopic|undefined {
   const text=pendingTurn(history);
   if (permission.test(text) || affirmative.test(text)) return "overview";
-  const users=history.filter(t=>t.role==="user" && !attentionCue(t.content)).slice(-6,-1).map(t=>clean(t.content));
+  const users=prior.map(turn=>turn.question);
   if (!text || /refund|cancel|discount|guarantee|linux|ubuntu|రిఫండ్|గ్యారంటీ|డిస్కౌంట్|లినక్స్|गारंटी|रिफंड/u.test(text)) return;
   if (/malware|virus|protected your pc|security warning|blocked|unsafe|వార్నింగ్|వైరస్|బ్లాక్ అయి|वायरस/u.test(text)) return "safety";
   if (/microphone|మైక్|మైక్రోఫోన్|माइक|\bmic\b/u.test(text)) return "microphone";
@@ -143,6 +205,8 @@ export function productIntent(history:ChatTurn[]):ProductTopic|undefined {
   if (/after (?:the )?free|ఫ్రీ.*(?:తర్వాత|అయ్యాక).*(?:ఎంత|రేట్|కట్టాలి)/u.test(text)) return "pricing";
   if (/\bfree\b|trial|ఫ్రీ|ఉచిత|డబ్బు(?:లు)?\s*లేకుండా|డబ్బుల్లేకుండా|డబ్బు(?:లు)? కట్టకుండా|मुफ्त|फ्री/u.test(text)) return "free";
   if (/pric|cost|how much|charges|subscription|ధర|రేట్|రేటు|ఎంత ఖర్చు|ఎంత పడుతుంది|ఎంత కట్టాలి|ప్రైస్|ప్రైసిం|ప్రైజ్|కాస్ట్|డబ్బులు ఎంత|ప్లాన్|గంటకి ఎంత|మినిట్స్?కి ఎంత|నిమిషాలకి ఎంత|ధరలు|कीमत|कितने पैसे|प्लान/u.test(text)) return "pricing";
+  const contextual=mcqIntent(text,users);
+  if (contextual) return contextual;
   if (/requirements|supported devices|versions?|compatible|వెర్షన్|వర్షన్|సపోర్ట్ చేస్తుందా|విండోస్ \d+|windows \d+|macos \d+/u.test(text)) return "requirements";
   if (/customer support|contact (?:you|team|support)|help desk|^support$|సపోర్ట్|సంప్రదిం|सपोर्ट/u.test(text)) return "support";
   if (/résumé|resume|రెజ్యూ|రెస్యూమ్|రిజ్యూ|రిస్యూమ్|रिज्यूम/u.test(text)) return "resume";
@@ -150,12 +214,12 @@ export function productIntent(history:ChatTurn[]):ProductTopic|undefined {
       (setup.test(text) && /do i (?:have|need) to|mandatory|చేయకుండా|చెయ్యకుండా|చేయాలా|చెయ్యాలా|అవసరమా/u.test(text) && !device(text))) return "browser";
   if (audio.test(text) && !setup.test(text)) return "audio";
   if (/already installed|after install|installed it|how (?:do i |to )?start|start (?:a )?session|సెషన్|ఇన్స్టాల్ చేశా|ఇన్స్టాల్ చేసా|స్టార్ట్ చేయ|शुरू कर/u.test(text)) return "start";
-  if (/features|modes|mcq|group discussion|ఫీచర్|ఫీచర్స్|మోడ్స్|డిస్కషన్|फीचर/u.test(text)) return "features";
+  if (/features|modes|group discussion|ఫీచర్|ఫీచర్స్|మోడ్స్|డిస్కషన్|फीचर/u.test(text) && !device(text)) return "features";
   const platform=device(text);
   if (downloaded.test(text)) return "downloaded";
   if (setup.test(text)) {
     if (platform) return platform;
-    const recent=users.reverse().find(t=>device(t));
+    const recent=users.findLast(t=>device(t));
     return recent && !windows.test(text) && !mac.test(text) && !mobile.test(text) ? device(recent) : "download";
   }
   if (website.test(text)) {
@@ -163,7 +227,7 @@ export function productIntent(history:ChatTurn[]):ProductTopic|undefined {
     if (/sign in|log in|సైన్ ఇన్|లాగిన్/u.test(text)) return "start";
     return "website";
   }
-  if (platform && (text.length<45 || users.some(t=>setup.test(t)))) return platform;
+  if (platform && (text.length<45 || users.some(t=>setup.test(t)) || /వాడొచ్చా|వాడచ్చా|యూస్ చేయొచ్చా|can i use/u.test(text))) return platform;
   if (/^(?:next|what next|తర్వాత|తరువాత|నెక్స్ట్|తర్వాత ఏంటి|ఆ తర్వాత|उसके बाद|फिर क्या)$/u.test(text)) {
     const last=users.at(-1) || "";
     if (device(last) && !mobile.test(last)) return "start";
@@ -236,12 +300,10 @@ export function directProductReply(language:Language,product:ProductFacts,histor
   if (!text) return answerLineCheck(language,product,history.at(-1)?.content ?? "",last);
   const closing=productClosing(language,text,last);
   if (closing) return closing;
-  if (thanks.test(text) && goodbyeCue.test(text)) {
-    if (language==="Telugu") return "వెల్‌కమ్ అండి!";
-    if (language==="Hindi") return "कोई बात नहीं!";
-    if (language==="English") return "You’re welcome!";
-  }
-  const key=productIntent(history);
+  const prior=priorExchanges(history);
+  const key=productIntent(history,prior);
+  const response=prior.at(-1)?.answer ?? last;
+  const topicAnswer=response?.startsWith(prefix) ? response.slice(prefix.length) : response;
   if (language==="Telugu" && (!key || key==="overview")) {
     const repair=teluguFeedback(text,previous);
     if (repair) return repair;
@@ -255,19 +317,23 @@ export function directProductReply(language:Language,product:ProductFacts,histor
       return "ఓకే. ఇంకేమైనా డౌట్స్ ఉన్నాయా?";
     }
     if (/అర్థం కాలే|అర్ధం కాలే|అర్థం అవ్వ|అర్థం కావ|అర్ధం కావ|didn t (?:understand|get it)|confused/u.test(text)) {
-      if (last && last===product.answers.download) return "ముందు ఒక్కటి చెప్పండి. మీరు ఫోన్‌లో ట్రై చేస్తున్నారా, ల్యాప్‌టాప్‌లోనా?";
-      if (last && last===product.answers.pricing) return "మీకు ఎన్ని మినిట్స్ కావాలి?";
+      if (topicAnswer && topicAnswer===product.answers.download) return "ముందు ఒక్కటి చెప్పండి. మీరు ఫోన్‌లో ట్రై చేస్తున్నారా, ల్యాప్‌టాప్‌లోనా?";
+      if (topicAnswer && topicAnswer===product.answers.pricing) return "మీకు ఎన్ని మినిట్స్ కావాలి?";
       return "ఏ స్టెప్ దగ్గర ఆగిపోయారు? అక్కడి నుంచి చెప్తా.";
     }
-    if (last && last===product.answers.download && /^(?:నాది |నా దగ్గర )?(?:ల్యాప్టాప్|laptop|కంప్యూటర్|పీసీ)(?: అండి|లో| ఉంది| అన్నమాట)?$/u.test(text)) {
+    if (topicAnswer && topicAnswer===product.answers.download && /^(?:నాది |నా దగ్గర )?(?:ల్యాప్టాప్|laptop|కంప్యూటర్|పీసీ)(?: అండి|లో| ఉంది| అన్నమాట)?$/u.test(text)) {
       return "ఓకే, విండోసా లేక మ్యాకా?";
     }
   }
   if (again.test(text) && heard.length) return heard.at(-1)!.content;
   if (language!==product.language) return;
+  if (key==="mcq" && !product.answers.mcq && product.answers.features && mcq.test(clean(product.answers.features))) return product.answers.features;
+  if (key==="mcqMobile" && !product.answers.mcqMobile && language==="Telugu") {
+    return "ఎమ్ సీ క్యూ మోడ్ ఫోన్‌లో పనిచేస్తుందో లేదో నాకు ష్యూర్‌గా తెలీదండి.";
+  }
   const prices=product.answers.pricing;
   if (language==="Telugu" && prices && (key==="pricing" ||
-      (!key && last && prices.includes(last) && /^(?:అయితే |మరి |and )?(?:\d+|ఒక గంట|గంట)(?:కి|కు| (?:మినిట్స్|నిమిషాలు|minutes|రూపాయలు))?(?: ఎంత| అయితే| అయితే ఎంత)?$/u.test(text)))) {
+      (!key && topicAnswer && prices.includes(topicAnswer) && /^(?:అయితే |మరి |and )?(?:\d+|ఒక గంట|గంట)(?:కి|కు| (?:మినిట్స్|నిమిషాలు|minutes|రూపాయలు))?(?: ఎంత| అయితే| అయితే ఎంత)?$/u.test(text)))) {
     return planAnswer(prices,text) ?? prices;
   }
   if ((permission.test(text) || affirmative.test(text)) && last===product.answers.overview) {

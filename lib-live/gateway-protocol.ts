@@ -5,7 +5,7 @@ import { readPropertyProject } from "../lib/property-data";
 import { readShopFacts } from "../lib/shop-facts";
 import { readProductFacts, type ProductFacts } from "../lib/product-facts";
 import { createRoomTone } from "./room-tone";
-import { attentionCue, hesitationCue, listenerCue, productClosing, productOpening, teluguIdentity } from "./product-dialogue";
+import { attentionCue, hesitationCue, listenerCue, productClosing, productOpening, productSignOff, teluguIdentity } from "./product-dialogue";
 import { isRoomTone, languages, type Language, type PropertyProject, type RoomTone, type ShopFacts } from "../lib/types";
 import { callbackRunner, createCallFollowupDialogue, readCallFollowupGrant, type CallFollowupGrant, type RunCallFollowup } from "./call-followup";
 import { languageSwitchLine, openingLine, readCallLanguageRequest, refusalGoodbye, repeatLine, unheardGoodbye } from "./conversation-style";
@@ -125,6 +125,7 @@ export function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, app
   let waiting: {id:string; text:string; heard?:()=>void} | undefined;
   let closed = false;
   let goodbyeTimer: ReturnType<typeof setTimeout> | undefined;
+  let pendingThanks:string|undefined;
   let repeatTimer: ReturnType<typeof setTimeout> | undefined;
   let interruptionTimer:ReturnType<typeof setTimeout>|undefined;
   let shortCue=false;
@@ -185,6 +186,7 @@ export function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, app
     end(false);
   }
   function sayGoodbye(text:string) {
+    pendingThanks=undefined;
     // Stop even if synthesis or the playback acknowledgment stalls.
     goodbyeTimer=setTimeout(finishGoodbye,8_000);
     void speak(text);
@@ -255,6 +257,7 @@ export function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, app
             // Give recognition time to finalize. A false start can interrupt the call without producing usable text.
             repeatTimer=setTimeout(() => {
               awaitingTranscript=false;
+              if (pendingThanks) {sayGoodbye(pendingThanks);return;}
               if (shortCue) {shortCue=false;return;}
               if (askedToRepeat) {sayGoodbye(unheardGoodbye(language)); return;}
               askedToRepeat=true;
@@ -278,8 +281,17 @@ export function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, app
               if (listening) {add({speaker:"Contact",text});return;}
               interrupt();
               add({speaker:"Contact",text});
+              const trailingThanks=pendingThanks && (listenerCue(text) || hesitation) ? pendingThanks : undefined;
+              pendingThanks=undefined;
               const goodbye=refusalGoodbye(language,text) || (input.product &&
-                productClosing(language,text,introduced ? turns.findLast(turn=>turn.speaker==="Agent")?.text : greeting()));
+                productClosing(language,text,introduced ? turns.findLast(turn=>turn.speaker==="Agent")?.text : greeting())) || trailingThanks;
+              // Recognition can split "thank you" and "but what about ...".
+              // Fresh speech cancels this pause before we commit to hanging up.
+              if (goodbye && input.product && (trailingThanks || productSignOff(text)==="thanks")) {
+                pendingThanks=goodbye;
+                repeatTimer=setTimeout(()=>sayGoodbye(goodbye),600);
+                return;
+              }
               if (goodbye) {sayGoodbye(goodbye); return;}
               if (!introduced && attention) {void speak(greeting());return;}
               // ASR may finalize "ఆ" separately from the rest of a sentence.

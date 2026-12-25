@@ -29,6 +29,10 @@ test("an owner can edit product topics, rehearse device follow-ups and turn room
   await editor.getByLabel("How to download",{exact:true}).fill("మీది విండోస్ లేదా మ్యాక్?");
   await topic.selectOption("windows");
   await editor.getByLabel("Install on Windows",{exact:true}).fill("సెటప్ ఫైల్ ఓపెన్ చేయండి.");
+  await topic.selectOption("mcq");
+  await editor.getByRole("textbox",{name:"MCQ test and permitted use"}).fill("పర్మిషన్ ఉంటే ఎమ్ సీ క్యూ టెస్ట్ వాడొచ్చు.");
+  await topic.selectOption("mcqMobile");
+  await editor.getByRole("textbox",{name:"MCQ on a phone or in a browser"}).fill("ఎమ్ సీ క్యూ టెస్ట్‌కి డెస్క్‌టాప్ యాప్ కావాలి.");
   await editor.getByText("Try a question without calling").click();
   const question=editor.getByLabel("Test question");
   await question.fill("హలో");
@@ -45,6 +49,17 @@ test("an owner can edit product topics, rehearse device follow-ups and turn room
   await question.fill("Windows");
   await editor.getByRole("button",{name:"Test answer"}).click();
   await expect(editor.locator("p").filter({hasText:"సెటప్ ఫైల్"})).toBeVisible();
+  for (const line of ["నాకు ఎంసీక్యూ టెస్ట్ ఉంది", "ఓకే నైస్ అంటే మొబైల్లో యూస్ చేయొచ్చా ఇప్పుడు?"]) {
+    await question.fill(line);
+    await question.press("Enter");
+  }
+  await expect(editor.locator("p").filter({hasText:"డెస్క్‌టాప్ యాప్ కావాలి"})).toBeVisible();
+  await question.fill("ఓకే ఓకే నైస్ థ్యాంక్ యూ అండి.");
+  await question.press("Enter");
+  await expect(editor.getByText(/వెల్.*బై/)).toBeVisible();
+  await expect(question).toBeDisabled();
+  await editor.getByRole("button",{name:"Reset chat"}).click();
+  await expect(question).toBeEnabled();
   await editor.getByRole("button",{name:"Create agent"}).click();
   await expect(editor).toBeHidden();
   await page.reload();
@@ -59,5 +74,5 @@ test("an owner can edit product topics, rehearse device follow-ups and turn room
   await expect(editor).toBeHidden();
   await page.getByRole("button",{name:"Edit Product QA"}).click();
   await expect(room).not.toBeChecked();
-  await expect(editor.getByText("Product answers · 4 filled in")).toBeVisible();
+  await expect(editor.getByText("Product answers · 6 filled in")).toBeVisible();
 });

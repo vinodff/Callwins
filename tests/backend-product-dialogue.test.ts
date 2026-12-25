@@ -15,6 +15,52 @@ const contact=(content:string):ChatTurn=>({role:"user",content});
 const answer=(content:string):ChatTurn=>({role:"assistant",content});
 const history=[answer("హలో అండి, నేను ఏఐ అసిస్టెంట్‌ని."),contact("దీన్ని ఎలా డౌన్లోడ్ చేసుకోవాలి?")];
 
+test("spoken MCQ questions keep their scope through pauses, platform switches and usage follow-ups",async()=>{
+  const answers={...product.answers,features:"Modes include MCQ.",mcq:"MCQ on desktop.",mcqMobile:"MCQ screenshots need a desktop.",mcqStart:"Choose MCQ test.",mcqMinutes:"One minute per answered screenshot."};
+  const profile={...product,answers};
+  let requests=0;
+  const voice=createSpeechProvider({env:{SARVAM_API_KEY:"fixture"},fetch:async()=>{requests++;throw Error("Unexpected request");}});
+  const chat:ChatTurn[]=[answer(productOpening("Telugu",profile))];
+  async function ask(text:string,expected?:string) {
+    chat.push(contact(text));
+    const line=await voice.reply({language:"Telugu",brief:"",context:{product:profile},history:chat},AbortSignal.timeout(1000));
+    if (expected) assert.equal(line,expected,text);
+    chat.push(answer(line));
+  }
+  await ask("ఓకే, మాట్లాడండి.",answers.overview);
+  await ask("ఓకే అర్థమైంది, దీని ప్రైస్ ఏంటి సార్?",answers.pricing);
+  chat.push(contact("ఏ ఆ"));
+  await ask("నాకు ఎం అంటే ఎంసీక్యూ టెస్ట్ ఉన్నది, దానికోడతా?",answers.mcq);
+  await ask("ఓకే నైస్ నైస్ అంటే నేను మొబైల్లో యూస్ చేయొచ్చా ఇప్పుడు?",answers.mcqMobile);
+  await ask("అలాగానా, మరి మ్యాక్‌లో?",answers.mcqStart);
+  await ask("ఓకే అర్థమైంది.");
+  await ask("దానికి ఎన్ని మినిట్స్ కట్ అవుతాయి?",answers.mcqMinutes);
+  await ask("What about my phone?",answers.mcqMobile);
+  await ask("ఇంటర్వ్యూ అయితే ఫోన్‌లో వాడొచ్చా?",answers.mobile);
+  await ask("నాది విండోస్. ఇన్స్టాల్ ఎలా?",answers.windows);
+  assert.equal(requests,0);
+  for (const text of ["MCQ test on Android?", "ఎమ్ సీ క్యూ ఫోన్లో చేస్తుందా?", "ఎం సి క్యూ బ్రౌజర్‌లో ఉందా?"]) {
+    assert.equal(directProductReply("Telugu",profile,[contact(text)]),answers.mcqMobile);
+  }
+  const generic=[contact("ఫీచర్స్ ఏంటి?"),answer(answers.features),contact("మొబైల్లో వాడొచ్చా?")];
+  assert.equal(directProductReply("Telugu",profile,generic),answers.mobile);
+  const partial=[contact("MCQ?"),answer(answers.features),contact("మొబైల్లో వాడొచ్చా?")];
+  assert.notEqual(directProductReply("Telugu",product,partial),answers.mobile);
+  assert.equal(directProductReply("Telugu",profile,[...partial.slice(0,2),contact("Thanks."),contact("But on mobile?")]),answers.mcqMobile);
+  assert.equal(directProductReply("Telugu",profile,[contact("MCQ"),answer(answers.mcq),contact("ప్రైస్ ఎంత?")]),answers.pricing);
+});
+
+test("polite sign-offs end the call, but a question after thanks is still a question",()=>{
+  for (const line of ["ఓకే ఓకే నైస్ థ్యాంక్ యూ అండి.", "అదేనండి, థ్యాంక్ యూ అండి, థ్యాంక్ యూ చెప్పినందుకు.", "పడుకోండి, పడుకోండి.", "థాంక్యూ", "Thank you!", "Thanks a lot", "థ్యాంక్స్ అండి", "కాల్ కట్ చేయండి", "ఇక ఉంటానండి"]) {
+    const closing=productClosing("Telugu",line);
+    assert.match(closing ?? "",/బై/,line);
+    assert.equal(directProductReply("Telugu",product,[answer(product.answers.mobile!),contact(line)]),closing);
+  }
+  for (const line of ["థ్యాంక్ యూ, ఒక్క నిమిషం. ప్రైస్ ఎంత?", "Thanks, can I use it on Android?", "ఓకే నైస్", "పడుకోండి అంటే ఏంటి?", "Thank you page ఎక్కడ?", "అదేనండి, ఫోన్లో?"]) {
+    assert.equal(productClosing("Telugu",line),undefined,line);
+  }
+});
+
 test("a fragmented Telugu opening, two hellos and feedback never select a pitch or support",async()=>{
   let requests=0;
   const provider=createSpeechProvider({env:{SARVAM_API_KEY:"fixture"},fetch:async()=>{requests++;throw Error("Unexpected request");}});
@@ -149,6 +195,10 @@ test("Telugu acknowledgments, price follow-ups and goodbyes stay distinct from q
   assert.equal(reply("199 మినిట్స్‌కి ఎంత?",prices),prices);
   assert.equal(reply("లేదండి","ఓకే. ఇంకేమైనా డౌట్స్ ఉన్నాయా?"),"ఓకే అండి, బై!");
   assert.equal(reply("మరి 20కి?",prices),"20 మినిట్స్‌కి 199 రూపాయలు.");
+  const pause=[contact("సరే, అర్థమైంది."),answer("ఓకే. ఇంకేమైనా డౌట్స్ ఉన్నాయా?")];
+  assert.equal(directProductReply("Telugu",profile,[contact("ధర ఎంత?"),answer(prices),...pause,contact("మరి 60కి?")]),"60 మినిట్స్‌కి 499 రూపాయలు.");
+  assert.match(directProductReply("Telugu",profile,[...history,answer(product.answers.download!),...pause,contact("నాది ల్యాప్టాప్")])!,/విండోసా/);
+  assert.equal(productIntent([contact("నాది విండోస్"),answer("సరే"),...pause,contact("install ఎలా?")]),"windows");
   assert.equal(reply("సరే ఓకే, ఫ్రీ తర్వాత ఎంత కట్టాలి?"),prices);
   assert.equal(productClosing("Telugu","Thanks, but how much is it?"),undefined);
   assert.equal(productClosing("Telugu","బై, ఒక్క నిమిషం ప్రైస్ ఎంత?"),undefined);

@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { productTopics, topicKeys, type ProductFacts, type ProductTopic } from "../../lib/product-facts";
 import { languages, type Language } from "../../lib/types";
-import { directProductReply, productOpening } from "../../lib-live/product-dialogue";
+import { directProductReply, productClosing, productOpening } from "../../lib-live/product-dialogue";
 import { refusalGoodbye } from "../../lib-live/conversation-style";
 import type { ChatTurn } from "../../lib-live/speech";
 import styles from "./PropertyWorkspace.module.css";
@@ -12,15 +12,18 @@ export function ProductAnswers({value,change}:{value:ProductFacts;change:(produc
   const [question,setQuestion]=useState("");
   const [history,setHistory]=useState<ChatTurn[]>([]);
   const [needsModel,setNeedsModel]=useState(false);
+  const [ended,setEnded]=useState(false);
   const count=topicKeys.filter(key=>value.answers[key]?.trim()).length;
   function update(key:ProductTopic,answer:string) {
     change({...value,answers:{...value.answers,[key]:answer}});
   }
   function preview() {
-    if (!question.trim()) return;
-    const turns:ChatTurn[]=[...history.slice(-8),{role:"user",content:question.trim()}];
+    if (ended || !question.trim()) return;
+    const turns:ChatTurn[]=[...history.slice(-18),{role:"user",content:question.trim()}];
     const opening:ChatTurn={role:"assistant",content:productOpening(value.language,value)};
-    const reply=refusalGoodbye(value.language,question) || directProductReply(value.language,value,[opening,...turns]);
+    const closing=refusalGoodbye(value.language,question) || productClosing(value.language,question,history.at(-1)?.content ?? opening.content);
+    const reply=closing || directProductReply(value.language,value,[opening,...turns]);
+    setEnded(!!closing);
     setNeedsModel(!reply);
     if (reply) {
       setHistory([...turns,{role:"assistant",content:reply}]);
@@ -49,12 +52,13 @@ export function ProductAnswers({value,change}:{value:ProductFacts;change:(produc
       <div aria-live="polite">
         {history.map((turn,index)=><p className="bd-form-note" key={index}><b>{turn.role==="user" ? "You" : "Agent"}</b> · {turn.content}</p>)}
         {needsModel && <p className="bd-form-note">No instant match. On a live call the AI will check for a relevant saved answer.</p>}
+        {ended && <p className="bd-form-note">Call ended. Reset chat to try another conversation.</p>}
       </div>
-      <label>Test question<input maxLength={400} value={question} onChange={e=>setQuestion(e.target.value)}
+      <label>Test question<input maxLength={400} disabled={ended} value={question} onChange={e=>setQuestion(e.target.value)}
         onKeyDown={e=>{if (e.key==="Enter" && !e.nativeEvent.isComposing) {e.preventDefault();preview();}}}/></label>
       <div className="bd-actions">
-        <button type="button" className="bd-textlink" onClick={()=>{setHistory([]);setQuestion("");setNeedsModel(false);}}>Reset chat</button>
-        <button type="button" className="bd-btn bd-secondary" disabled={!question.trim() || !value.answers.overview?.trim()} onClick={preview}>Test answer</button>
+        <button type="button" className="bd-textlink" onClick={()=>{setHistory([]);setQuestion("");setNeedsModel(false);setEnded(false);}}>Reset chat</button>
+        <button type="button" className="bd-btn bd-secondary" disabled={ended || !question.trim() || !value.answers.overview?.trim()} onClick={preview}>Test answer</button>
       </div>
     </details>
   </fieldset>;
