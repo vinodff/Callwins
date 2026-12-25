@@ -1,5 +1,5 @@
 import { ApiError, field, phoneNumber } from "./domain";
-import type { Language, PropertyProject, ShopFacts } from "./types";
+import type { Language, PropertyProject, RoomTone, ShopFacts } from "./types";
 import type { ProductFacts } from "./product-facts";
 
 export interface OutboundJob {
@@ -8,7 +8,7 @@ export interface OutboundJob {
   property?: PropertyProject;
   shop?: ShopFacts;
   product?:ProductFacts;
-  roomTone?:boolean;
+  roomTone?:RoomTone;
   followup?: {token:string;whatsapp:boolean;visits:boolean};
 }
 export interface CarrierReceipt { id: string; status: "queued"; simulated: false }

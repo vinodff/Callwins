@@ -12,6 +12,10 @@ test("an owner can edit product topics, rehearse device follow-ups and turn room
   await editor.getByLabel("Call brief").fill("Help callers set up the app.");
   const room=editor.getByLabel(/quiet room tone/);
   await room.check();
+  await editor.getByRole("combobox",{name:"Background volume"}).selectOption("clear");
+  const player=editor.getByLabel("Preview office ambience");
+  await expect(player).toHaveAttribute("src","/samples/office.wav");
+  await player.evaluate(async (audio:HTMLAudioElement)=>{await audio.play();audio.pause();});
   await editor.getByLabel(/Use product answers/).check();
   await editor.getByLabel("Product name").fill("Example");
   await editor.getByLabel("What the product does").fill("ప్రాక్టీస్ చేయొచ్చు.");
@@ -35,8 +39,10 @@ test("an owner can edit product topics, rehearse device follow-ups and turn room
   await page.reload();
   await page.getByRole("button",{name:"Edit Product QA"}).click();
   await expect(room).toBeChecked();
+  await expect(editor.getByRole("combobox",{name:"Background volume"})).toHaveValue("clear");
   await expect(website).toHaveValue("ఎగ్జాంపుల్ డాట్ టెస్ట్.");
   await room.uncheck();
+  await expect(player).toHaveCount(0);
   await editor.getByRole("button",{name:"Save changes"}).click();
   await expect(editor).toBeHidden();
   await page.getByRole("button",{name:"Edit Product QA"}).click();

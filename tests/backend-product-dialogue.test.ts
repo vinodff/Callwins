@@ -67,7 +67,7 @@ test("selection uses conversation context and only speaks a valid approved answe
 test("busy and callback turns end politely without an unconfirmed commitment",()=>{
   assert.match(productClosing("Telugu","ఒకసారి నేను మళ్ళీ చేస్తా.")!,/థాంక్స్/);
   assert.match(productClosing("Telugu","లేదు లేదు, ఇప్పుడు కొంచెం బిజీగా ఉన్నాను.")!,/థాంక్స్/);
-  assert.match(productClosing("Telugu","నాకు 12:00 కి కాల్ చెయ్, 12:00 కి.")!,/ఖరారు కాలేదు/);
+  assert.match(productClosing("Telugu","నాకు 12:00 కి కాల్ చెయ్, 12:00 కి.")!,/కన్ఫర్మ్ కాలేదు/);
   assert.equal(productClosing("Telugu","కాల్ ఆడియో ఎలా వస్తుంది?"),undefined);
   assert.equal(productIntent([contact("Does it work on Linux?")]),undefined);
   assert.equal(productIntent([contact("Mac installer security warning")]),"safety");
@@ -80,17 +80,41 @@ test("product data rejects unknown keys and oversize content",()=>{
   }
 });
 
-test("quiet room tone is bounded, preserves mu-law frames and does not mutate the source",()=>{
-  let seed=71;
-  const mix=createRoomTone(()=>{seed=seed*16807%2147483647;return seed/2147483647;});
-  const source=Buffer.alloc(8000,255);
-  const audio=mix(source);
-  assert.equal(audio.length,source.length);
+test("Telugu acknowledgments, price follow-ups and goodbyes stay distinct from questions",()=>{
+  const prices="20 మినిట్స్‌కి 199 రూపాయలు. 60 మినిట్స్‌కి 499 రూపాయలు. 150 మినిట్స్‌కి 999 రూపాయలు.";
+  const profile={...product,answers:{...product.answers,pricing:prices}};
+  const reply=(phrase:string,last=product.answers.mobile!)=>directProductReply("Telugu",profile,[...history,answer(last),contact(phrase)]);
+  assert.equal(reply("నాది ఫోన్ అన్నమాట.",product.answers.download),product.answers.mobile);
+  assert.match(reply("ఓకే ఓకే, అర్థమైంది.")!,/డౌట్స్/);
+  assert.match(reply("సరే సరే, అర్థమైంది అండి. థ్యాంక్ యూ అండి, థ్యాంక్ యూ థ్యాంక్ యూ చెప్పినందుకు.")!,/బై/);
+  assert.match(reply("సరేనండి, బాయ్ బాయ్.")!,/బై/);
+  assert.match(reply("థాంక్స్")!,/వెల్/);
+  assert.equal(reply("ఓకే థ్యాంక్యూ, బట్ ఫ్రీ ఉందా?"),product.answers.free);
+  assert.equal(reply("థాంక్స్, బట్ ప్రైసింగ్ ఎంత?"),prices);
+  assert.equal(reply("మరి గంటకి ఎంత?",prices),"60 మినిట్స్‌కి 499 రూపాయలు.");
+  assert.equal(reply("1 గంటకి ప్రైస్ ఎంత?",prices),"60 మినిట్స్‌కి 499 రూపాయలు.");
+  assert.equal(reply("199 మినిట్స్‌కి ఎంత?",prices),prices);
+  assert.equal(reply("లేదండి","ఓకే. ఇంకేమైనా డౌట్స్ ఉన్నాయా?"),"ఓకే అండి, బై!");
+  assert.equal(reply("మరి 20కి?",prices),"20 మినిట్స్‌కి 199 రూపాయలు.");
+  assert.equal(reply("సరే ఓకే, ఫ్రీ తర్వాత ఎంత కట్టాలి?"),prices);
+  assert.equal(productClosing("Telugu","Thanks, but how much is it?"),undefined);
+  assert.equal(productClosing("Telugu","బై, ఒక్క నిమిషం ప్రైస్ ఎంత?"),undefined);
+});
+
+test("office loop is continuous, ducked and bounded with independent volume per call",()=>{
+  const source=Buffer.alloc(8000*22,255);
+  const rms=(audio:Buffer)=>Math.sqrt(audio.reduce((total,byte)=>total+decodeMuLaw(byte)**2,0)/audio.length);
+  const soft=createRoomTone("soft",0)!(source,false);
+  const normal=createRoomTone(true,0)!(source,false);
+  const clear=createRoomTone("clear",0)!(source,false);
+  const speech=createRoomTone("clear",0)!(source,true);
+  assert.equal(clear.length,source.length);
   assert.ok(source.every(x=>x===255));
-  const rms=Math.sqrt(audio.reduce((total,byte)=>total+decodeMuLaw(byte)**2,0)/audio.length);
-  assert.ok(rms>25 && rms<75);
-  const speech=Buffer.from(Array.from({length:256},(_,i)=>i));
-  const voiced=mix(speech);
-  assert.ok(voiced.every((byte,i)=>Math.abs(decodeMuLaw(byte)-decodeMuLaw(speech[i]))<=512));
-  assert.deepEqual(createRoomTone(()=>0.5)(speech).map(x=>x===255 ? 127 : x),speech.map(x=>x===255 ? 127 : x));
+  assert.ok(rms(soft)>200 && rms(soft)<rms(normal) && rms(normal)<rms(clear) && rms(clear)<1300);
+  assert.ok(rms(speech)<rms(clear)*0.7);
+  assert.equal(createRoomTone(false),undefined);
+  const mix=createRoomTone(true,0)!;
+  assert.deepEqual(Buffer.concat([mix(source.subarray(0,320),false),mix(source.subarray(320),false)]),normal);
+  const peaks=Buffer.from([0,128,0,128]);
+  assert.deepEqual(mix(peaks),peaks);
 });

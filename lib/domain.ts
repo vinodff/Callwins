@@ -4,6 +4,7 @@ import { languages, outcomes, propertyFollowUpStatuses, shopKinds, shopLanguages
 import { contactHasOptedOut, isAvailablePropertyVisitSlot, recordPracticePropertyFollowUp, recordPropertyEnquiry } from "./property";
 import { readPropertyProject } from "./property-data";
 import { readProductFacts } from "./product-facts";
+import { isRoomTone } from "./types";
 import { readShopFacts, shopFactLimits } from "./shop-facts";
 import { buildShopPractice } from "./shop-practice";
 import { simulatedProvider } from "./simulation";
@@ -445,7 +446,7 @@ export function mutate(state: Workspace, raw: unknown) {
     const product=data.product===undefined ? existing?.product : data.product===null ? null : readProductFacts(data.product);
     if (data.product!=null && !product) throw new ApiError("Add a product name and overview. Each answer can contain up to 360 characters.");
     if (product && (savedProperty || useShopFacts)) throw new ApiError("Choose one source for the agent’s answers.");
-    if (data.roomTone!==undefined && typeof data.roomTone!=="boolean") throw new ApiError("Choose whether to include room tone.");
+    if (data.roomTone!==undefined && !isRoomTone(data.roomTone)) throw new ApiError("Choose a valid office sound level.");
     const roomTone=data.roomTone ?? existing?.roomTone;
     if (useShopFacts && savedProperty) throw new ApiError("Choose shop facts or property facts for this agent.");
     if (useShopFacts && !readShopFacts(state.shop)) throw new ApiError("Save your business details in My shop first.");
@@ -459,7 +460,7 @@ export function mutate(state: Workspace, raw: unknown) {
     const agent=existing ?? state.agents[0];
     if (product) agent.product=product;
     else delete agent.product;
-    if (roomTone) agent.roomTone=true;
+    if (roomTone) agent.roomTone=roomTone;
     else delete agent.roomTone;
   } else if (type === "agent.delete") {
     const agent = findItem(state.agents, data.id, "Agent");

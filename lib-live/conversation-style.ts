@@ -85,7 +85,7 @@ export function languageSwitchLine(language:Language) {
 }
 
 const examples:Partial<Record<Language,string>> = {
-  Telugu: `Use everyday Telugu in Telugu script, as in a polite call in Andhra Pradesh or Telangana. Use మీరు; an occasional అండి is enough. Familiar words like కాల్, టైమ్, బడ్జెట్ are fine when they fit. Examples of register, not a script:
+  Telugu: `Talk like a young, helpful Telugu speaker on a quick phone call. Use Telugu script with natural English tech words like లింక్, లాగిన్ and బడ్జెట్. Use short spoken clauses like "ఫోన్‌లోనా? అయితే యాప్ అక్కర్లేదు." Say "ఓపెన్ చేయండి" instead of "తెరవండి", "ఒక్కసారి చెక్ చేయండి" instead of "నిర్ధారించుకోండి". Use మీరు and occasional అండి. Avoid fake hesitation, forced slang, bro, sir, and repeated greetings. Treat "ఓకే, అర్థమైంది" as an acknowledgment and "థ్యాంక్యూ, బై" as a close. Examples of register, not a script:
 Caller: "క్లాస్ ఏ టైమ్‌కి?" Answer with the listed time first. If it is missing: "టైమ్ నా దగ్గర లేదు అండి. టీమ్‌తో మాట్లాడాలనుకుంటున్నారా?"
 Caller: "రేట్ కొంచెం ఎక్కువే." When they are still exploring: "అర్థమైంది అండి. మీరు ఎంత బడ్జెట్‌లో చూస్తున్నారు?"
 Caller: "ఇప్పుడు కుదరదు, సాయంత్రం చేయండి." Reply: "సరే అండి. సాయంత్రం ఎప్పుడు ఫోన్ చేస్తే బాగుంటుంది?" If they already gave a time, acknowledge that time instead.

@@ -12,7 +12,7 @@ import styles from "./PropertyWorkspace.module.css";
 
 const voices = ["Mira", "Arun", "Tara", "Kabir"];
 const greetings: Record<Language,string> = {English:"Hello! Is this a good time to speak?",Hindi:"नमस्ते जी! क्या अभी आपसे बात कर सकते हैं?",Tamil:"வணக்கம்! இப்போது பேசலாமா?",Telugu:"నమస్కారం అండి! ఇప్పుడు మాట్లాడవచ్చా?",Kannada:"ನಮಸ್ಕಾರ! ಈಗ ಮಾತನಾಡಬಹುದೇ?",Malayalam:"നമസ്കാരം! ഇപ്പോൾ സംസാരിക്കാമോ?",Marathi:"नमस्कार! आत्ता बोलायला वेळ आहे का?"};
-type Draft = { id?: string; name: string; language: Language; voice: string; brief: string; property?: PropertyProject | null; useShopFacts?:boolean; product?:ProductFacts|null; roomTone?:boolean };
+type Draft = Omit<Agent,"id"|"createdAt"|"property"|"product"|"useShopFacts"> & {id?:string;property?: PropertyProject | null; useShopFacts?:boolean; product?:ProductFacts|null};
 const blank: Draft = { name: "", language: "Hindi", voice: "Mira", brief: "" };
 const blankProject:PropertyProject = {name:"",location:"",priceGuide:"",details:"",visitNotes:""};
 const propertyPreset:Draft = {
@@ -105,7 +105,17 @@ export function Agents({ data, mutate, busy,live,onNumbersChange }: PanelProps &
       <label>Voice<select value={draft.voice} onChange={e => setDraft({...draft, voice:e.target.value})}>{[...new Set([...voices, draft.voice])].map(voice => <option key={voice}>{voice}</option>)}</select></label></div>
       <label>Call brief<textarea required rows={5} minLength={5} maxLength={4000} aria-describedby="agent-brief-hint" value={draft.brief} onChange={e => setDraft({...draft, brief:e.target.value})} placeholder="Introduce our studio, confirm the enquiry and arrange a visit."/></label>
       <p className="bd-form-note" id="agent-brief-hint">Write in plain language. Say why the agent is calling, what it should ask, and what it should do next.</p>
-      <label className="bd-live-confirm"><input type="checkbox" checked={!!draft.roomTone} onChange={e=>setDraft({...draft,roomTone:e.target.checked})}/>Add quiet room tone under live speech</label>
+      <label className="bd-live-confirm"><input type="checkbox" checked={!!draft.roomTone} onChange={e=>setDraft({...draft,roomTone:e.target.checked})}/>Add quiet room tone to live calls</label>
+      {draft.roomTone && <fieldset className={styles.projectFields}>
+        <legend>Office ambience</legend>
+        <label>Background volume<select value={draft.roomTone===true ? "balanced" : draft.roomTone}
+          onChange={e=>setDraft({...draft,roomTone:e.target.value==="soft" ? "soft" : e.target.value==="clear" ? "clear" : true})}>
+          <option value="soft">Soft</option><option value="balanced">Balanced</option><option value="clear">More audible</option>
+        </select></label>
+        <audio controls loop preload="none" aria-label="Preview office ambience" src="/samples/office.wav" style={{width:"100%",minWidth:0}}
+          ref={player=>{if (player) player.volume=draft.roomTone==="clear" ? 0.36 : draft.roomTone==="soft" ? 0.1 : 0.21;}}/>
+        <p className="bd-form-note">The sound continues between turns and gets quieter when the agent speaks. Phone speakers may sound different.</p>
+      </fieldset>}
       <label className="bd-live-confirm"><input type="checkbox" checked={!!draft.product} onChange={e=>setDraft({...draft,product:e.target.checked ? {name:"",language:draft.language,answers:{}} : null,useShopFacts:false,property:null})}/>Use product answers on live calls</label>
       {draft.product && <ProductAnswers value={draft.product} change={product=>setDraft({...draft,product})}/>}
       {!!data.shop && <label className="bd-live-confirm"><input type="checkbox" checked={!!draft.useShopFacts} aria-describedby="agent-shop-facts" onChange={e=>setDraft({...draft,useShopFacts:e.target.checked,property:e.target.checked ? null : draft.property,product:e.target.checked ? null : draft.product})}/>Use my shop facts on live calls</label>}

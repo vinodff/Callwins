@@ -14,6 +14,7 @@ import {
 import { changeJob, expireJobs, readJob, reserveJob, type HostedJob } from "./hosted-store";
 import { createSpeechProvider } from "./speech";
 import { readCallReview } from "./review";
+import { officeTrack } from "./room-tone";
 
 // Leave time for the media handshake and final transcript writes on a 300s function.
 const limitSeconds=240;
@@ -221,7 +222,11 @@ export async function hostedGateway(request:Request,path:string[]) {
     if (process.env.CALLWINS_HOSTED_VOICE!=="true") return json({error:"Gateway disabled."},404);
     const config=configFromEnv();
     const route=path.join("/");
-    if (request.method==="GET" && route==="health") return json({ok:true});
+    if (request.method==="GET" && route==="health") {
+      const response=json({ok:true});
+      response.headers.set("X-CallWins-Ambience",officeTrack() ? "ready" : "unavailable");
+      return response;
+    }
     if (path.length===3 && path[0]==="carrier") return await carrier(request,config,path[1],path[2]);
     if (!equal(request.headers.get("authorization") ?? "","Bearer "+config.token)) return json({error:"Unauthorized."},401);
     if (request.method==="GET" && route==="caller-ids") {

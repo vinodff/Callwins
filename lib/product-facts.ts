@@ -18,6 +18,8 @@ export const productTopics={
   resume:"Resume and personalization",
   features:"Modes and features",
   pricing:"Paid plans",
+  subscription:"Subscription and auto-renewal",
+  account:"Account and minutes across devices",
   free:"Free trial",
   minutes:"Minute usage and expiry",
   payment:"Payment methods",

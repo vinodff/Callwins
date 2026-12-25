@@ -5,8 +5,8 @@ import { readPropertyProject } from "../lib/property-data";
 import { readShopFacts } from "../lib/shop-facts";
 import { readProductFacts, type ProductFacts } from "../lib/product-facts";
 import { createRoomTone } from "./room-tone";
-import { productClosing } from "./product-dialogue";
-import { languages, type Language, type PropertyProject, type ShopFacts } from "../lib/types";
+import { listenerCue, productClosing } from "./product-dialogue";
+import { isRoomTone, languages, type Language, type PropertyProject, type RoomTone, type ShopFacts } from "../lib/types";
 import { callbackRunner, createCallFollowupDialogue, readCallFollowupGrant, type CallFollowupGrant, type RunCallFollowup } from "./call-followup";
 import { languageSwitchLine, openingLine, readCallLanguageRequest, refusalGoodbye, repeatLine, unheardGoodbye } from "./conversation-style";
 import { shopOpeningLine } from "./shop-dialogue";
@@ -14,7 +14,7 @@ import { type SpeechProvider } from "./speech";
 
 export type Status = "queued" | "ringing" | "connected" | "completed" | "failed" | "no-answer" | "busy";
 export type Turn = { speaker: "Agent" | "Contact"; text: string };
-export interface JobInput { phone: string; contactName: string; agentId: string; language: Language; brief: string; callerId?: string; property?: PropertyProject; shop?: ShopFacts; product?:ProductFacts; roomTone?:boolean; followup?:CallFollowupGrant }
+export interface JobInput { phone: string; contactName: string; agentId: string; language: Language; brief: string; callerId?: string; property?: PropertyProject; shop?: ShopFacts; product?:ProductFacts; roomTone?:RoomTone; followup?:CallFollowupGrant }
 export interface Row { id: string; fingerprint: string; input: string; status: Status; duration: number; transcript: string; summary: string; created: number; connected: number | null; carrier: string | null }
 export interface Config { token: string; origin: string; authId: string; authToken: string; from: string; database: string; maxCalls: number; enabledLanguages?: Language[]; runFollowup?:RunCallFollowup }
 
@@ -64,7 +64,7 @@ export function parseJob(value: unknown): JobInput | null {
   const property=data.property===undefined ? undefined : readPropertyProject(data.property);
   const shop=data.shop===undefined ? undefined : readShopFacts(data.shop);
   const product=data.product===undefined ? undefined : readProductFacts(data.product);
-  if (product===null || (product && (property || shop)) || (data.roomTone!==undefined && typeof data.roomTone!=="boolean")) return null;
+  if (product===null || (product && (property || shop)) || (data.roomTone!==undefined && !isRoomTone(data.roomTone))) return null;
   const followup=data.followup===undefined ? undefined : readCallFollowupGrant(data.followup);
   if (property===null || shop===null || (shop && property) || followup===null || (followup?.visits && !property)) return null;
   return {phone:destination, contactName:contactName.trim(), agentId, language:language as Language, brief:brief.trim(), callerId, property, shop, product, roomTone:data.roomTone, followup};
@@ -110,9 +110,13 @@ export function streamXml(media:string, limit:number) {
 export function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, append: (turn:Turn)=>void, fail:()=>void, runFollowup?:RunCallFollowup, enabledLanguages?:Language[], limit=callLimit) {
   const input = JSON.parse(job.input) as JobInput;
   const context=input.property ? {property:input.property,recipientName:input.contactName} : input.shop ? {shop:input.shop} : input.product ? {product:input.product} : undefined;
-  const mix=input.roomTone ? createRoomTone() : undefined;
+  const mix=input.roomTone ? createRoomTone(input.roomTone) : undefined;
+  let roomTimer:ReturnType<typeof setInterval>|undefined;
+  let audioUntil=0;
   let language=input.language;
-  const greeting=()=>input.shop ? shopOpeningLine(language,input.shop.name) : openingLine(language,input.property?.name ?? input.product?.name);
+  const greeting=()=>input.product && language==="Telugu"
+    ? "హాయ్, నేను "+input.product.name+" ఏఐ అసిస్టెంట్‌ని. ఓ నిమిషం మాట్లాడొచ్చా?"
+    : input.shop ? shopOpeningLine(language,input.shop.name) : openingLine(language,input.property?.name ?? input.product?.name);
   const actionDialogue=()=>createCallFollowupDialogue(language,input.followup ?? {token:"",whatsapp:false,visits:false},
     runFollowup ?? (async()=>({status:"unavailable"})));
   let followup=actionDialogue();
@@ -123,6 +127,8 @@ export function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, app
   let closed = false;
   let goodbyeTimer: ReturnType<typeof setTimeout> | undefined;
   let repeatTimer: ReturnType<typeof setTimeout> | undefined;
+  let interruptionTimer:ReturnType<typeof setTimeout>|undefined;
+  let shortCue=false;
   let awaitingTranscript = false;
   let askedToRepeat = false;
   let turns = JSON.parse(job.transcript) as Turn[];
@@ -131,9 +137,26 @@ export function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, app
   function command(value: Record<string, unknown>) {
     if (!closed && ws.readyState===WebSocket.OPEN) ws.send(JSON.stringify({...value,streamId}));
   }
+  function play(frame:Buffer,speaking:boolean) {
+    const bytes=mix ? mix(frame,speaking) : frame;
+    command({event:"playAudio",media:{contentType:"audio/x-mulaw",sampleRate:8000,payload:bytes.toString("base64")}});
+    audioUntil=Math.max(audioUntil,Date.now())+bytes.length/8;
+  }
+  function startOffice() {
+    if (!mix) return;
+    const silence=Buffer.alloc(320,255);
+    // Share the carrier timeline with speech. Never build up a background queue
+    // or attach a transcript checkpoint to a room-only frame.
+    roomTimer=setInterval(()=>{
+      if (closed || goodbyeTimer || ws.readyState!==WebSocket.OPEN || ws.bufferedAmount>16_000 || audioUntil>Date.now()+12) return;
+      try { play(silence,false); } catch { end(true); }
+    },40);
+  }
   function end(failed: boolean) {
     if (closed) return;
     closed = true; clearTimeout(startTimer); clearTimeout(lifetime);
+    clearInterval(roomTimer);
+    clearTimeout(interruptionTimer);
     clearTimeout(goodbyeTimer);
     clearTimeout(repeatTimer);
     generation?.abort();
@@ -150,6 +173,7 @@ export function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, app
   function interrupt() {
     if (closed || goodbyeTimer || (!generation && !waiting)) return;
     generation?.abort(); generation=undefined; waiting=undefined;
+    audioUntil=0;
     command({event:"clearAudio"});
   }
   function finishGoodbye() {
@@ -176,19 +200,16 @@ export function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, app
       if (closed || signal.aborted) return;
       if (!text.trim() || text.length>8000) throw Error("Invalid speech response");
       let sent=0;
-      let audioStart=0;
-      for await (const bytes of speech.synthesize(text,language,signal)) {
+      for await (const bytes of speech.synthesize(text,language,signal,input.product ? "conversational" : undefined)) {
         if (closed || signal.aborted) return;
         for (let i=0;i<bytes.length;i+=320) {
-          if (!audioStart) audioStart=Date.now();
-          // Keep about 200 ms ready to play. Fast synthesis must not build a large carrier queue.
-          const ahead=audioStart+sent/8-Date.now()-200;
+          const ahead=audioUntil-Date.now()-160;
           if (ahead>0) await delay(Math.ceil(ahead),undefined,{signal});
           if (closed || signal.aborted) return;
           if (ws.bufferedAmount>256_000 || sent+Math.min(320,bytes.length-i)>960_000) throw Error("Speech exceeded output limit");
           const frame=bytes.subarray(i,i+320);
           sent+=frame.length;
-          command({event:"playAudio",media:{contentType:"audio/x-mulaw",sampleRate:8000,payload:(mix ? mix(frame) : frame).toString("base64")}});
+          play(frame,true);
         }
       }
       if (closed || signal.aborted) return;
@@ -212,17 +233,24 @@ export function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, app
         let recognitionVersion=0;
         const openRecognition=(version:number)=>speech.openRecognition(language,{
           onSpeechStart:() => {
-            if (version!==recognitionVersion) return;
+            if (version!==recognitionVersion || closed || goodbyeTimer) return;
             clearTimeout(repeatTimer);
+            clearTimeout(interruptionTimer);
             awaitingTranscript=true;
-            interrupt();
+            // A short "hmm" often means keep going. Sustained speech or a
+            // meaningful final transcript still clears the carrier buffer.
+            shortCue=!!input.product && !input.followup && !!(generation || waiting) && turns.some(t=>t.speaker==="Agent");
+            if (shortCue) interruptionTimer=setTimeout(()=>{shortCue=false;interrupt();},240);
+            else interrupt();
           },
           onSpeechEnd:() => {
             if (version!==recognitionVersion || closed || goodbyeTimer || !awaitingTranscript) return;
+            clearTimeout(interruptionTimer);
             clearTimeout(repeatTimer);
             // Give recognition time to finalize. A false start can interrupt the call without producing usable text.
             repeatTimer=setTimeout(() => {
               awaitingTranscript=false;
+              if (shortCue) {shortCue=false;return;}
               if (askedToRepeat) {sayGoodbye(unheardGoodbye(language)); return;}
               askedToRepeat=true;
               const retry=turns.some(turn=>turn.speaker==="Agent") ? repeatLine(language) : greeting();
@@ -233,12 +261,17 @@ export function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, app
             const text=value.trim().slice(0,4000);
             if (version!==recognitionVersion || closed || goodbyeTimer || !text) return;
             try {
+              clearTimeout(interruptionTimer);
               clearTimeout(repeatTimer);
               awaitingTranscript=false;
               askedToRepeat=false;
+              const listening=shortCue && listenerCue(text);
+              shortCue=false;
+              if (listening) {add({speaker:"Contact",text});return;}
               interrupt();
               add({speaker:"Contact",text});
-              const goodbye=refusalGoodbye(language,text) || (input.product && productClosing(language,text));
+              const goodbye=refusalGoodbye(language,text) || (input.product &&
+                productClosing(language,text,turns.findLast(turn=>turn.speaker==="Agent")?.text));
               if (goodbye) {sayGoodbye(goodbye); return;}
               const preference=readCallLanguageRequest(text);
               if (preference && preference.language!==language && (!enabledLanguages || enabledLanguages.includes(preference.language))) {
@@ -259,6 +292,7 @@ export function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, app
           onError:() => {if (version===recognitionVersion && !goodbyeTimer) end(true);},
         });
         recognizer=openRecognition(recognitionVersion);
+        startOffice();
         void speak(greeting());
       } else if (event.event==="media") {
         if (!recognizer || (event.streamId && event.streamId!==streamId)) throw Error("Unexpected media");

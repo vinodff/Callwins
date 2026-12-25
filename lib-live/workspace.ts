@@ -4,6 +4,7 @@ import { recordPropertyFollowUp } from "../lib/property";
 import { readPropertyProject } from "../lib/property-data";
 import { readShopFacts } from "../lib/shop-facts";
 import { readProductFacts } from "../lib/product-facts";
+import { isRoomTone } from "../lib/types";
 import { queueCarrierCall } from "../lib/telephony-gateway";
 import { carrierStatuses, type CarrierStatus, type LiveCall, type LiveCallView, type LiveCarrierCharge, type Profile, type Workspace } from "../lib/types";
 import { readCarrierCharge } from "./carrier-charge";
@@ -158,7 +159,7 @@ export async function submitLiveCall(user:LiveOperator, input:Record<string,unkn
     if ((whatsapp || visits) && (!process.env.TAALPOST_CALL_ACTIONS_URL || !["English","Hindi","Telugu"].includes(agent.language) ||
        (whatsapp && !whatsAppEnabled(user.id)) || (visits && !property))) throw new ApiError("Set up the selected follow-ups before starting the call.",409);
     jobs.unshift({id,agentId:agent.id,agentName:agent.name,language:agent.language,brief:campaign?.brief ?? agent.brief,name:name!,phone:phone!,callerId,property,shop,
-      ...(product ? {product} : {}),...(agent.roomTone===true ? {roomTone:true} : {}),
+      ...(product ? {product} : {}),...(isRoomTone(agent.roomTone) && agent.roomTone ? {roomTone:agent.roomTone} : {}),
       ...(campaign ? {campaignId:campaign.id,campaignName:campaign.name} : {}),
       ...((whatsapp || visits) ? {followup:{whatsapp,visits,expires:Date.now()+18*60_000}} : {}),
       createdAt:new Date().toISOString(),status:"submitting",duration:0,transcript:[],dispatchLeaseUntil:Date.now()+20000,dispatchAttempt:attempt});

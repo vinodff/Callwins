@@ -34,7 +34,7 @@ export interface RecognitionStream {
 export interface SpeechProvider {
   openRecognition(language:Language, callbacks:RecognitionCallbacks):RecognitionStream;
   reply(input:{language:Language; brief:string; history:ChatTurn[]; context?:SpeakingContext}, signal:AbortSignal):Promise<string>;
-  synthesize(text:string, language:Language, signal:AbortSignal):AsyncIterable<Buffer>;
+  synthesize(text:string, language:Language, signal:AbortSignal,style?:"conversational"):AsyncIterable<Buffer>;
   review?(transcript:{speaker:"Agent" | "Contact";text:string}[], context?:ReviewContext):Promise<LiveCallReview>;
 }
 type OpenSocket = (url:URL, options:WebSocket.ClientOptions)=>WebSocket;
@@ -215,7 +215,7 @@ export function createSpeechProvider(transports:Transports={}):SpeechProvider {
       if (!review || (property && !review.property)) throw new Error("The call review provider returned an invalid summary.");
       return review;
     },
-    async *synthesize(text,language,signal) {
+    async *synthesize(text,language,signal,style) {
       signal.throwIfAborted();
       const code=localeFor(language).split("-")[0];
       const voice=required(env["CARTESIA_VOICE_ID_"+code.toUpperCase()] || env.CARTESIA_VOICE_ID,"Cartesia voice ID for "+language);
@@ -225,7 +225,9 @@ export function createSpeechProvider(transports:Transports={}):SpeechProvider {
           Authorization:"Bearer "+required(env.CARTESIA_API_KEY,"CARTESIA_API_KEY"),
           "Cartesia-Version":"2026-08-14","Content-Type":"application/json",
         },
-        body:JSON.stringify({model_id:"sonic-3.6",transcript:text,voice,language:code,output_format:{container:"raw",encoding:"pcm_mulaw",sample_rate:8000}}),
+        body:JSON.stringify({model_id:"sonic-3.6",transcript:text,voice,language:code,
+          ...(style==="conversational" && language==="Telugu" && !/[0-9₹]/u.test(text) ? {generation_config:{speed:1.07}} : {}),
+          output_format:{container:"raw",encoding:"pcm_mulaw",sample_rate:8000}}),
         signal:AbortSignal.any([signal,AbortSignal.timeout(30000)]),redirect:"error",
       });
       if (!response.ok) throw new Error(`Cartesia synthesis failed (HTTP ${response.status}).`);
