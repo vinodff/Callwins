@@ -41,7 +41,7 @@ export function campaignStats({data}:LiveCampaign) {
     attempts:attempts.length,skipped,waiting,
     eligible:data.recipients.length-skipped,
     processed:data.recipients.length-waiting-Number(data.active!==undefined),
-    connected:attempts.filter(row=>row.status==="completed").length,
+    connected:attempts.filter(row=>row.status==="completed" || row.status==="connected").length,
     retrying:data.recipients.filter(row=>row.due!==undefined).length,
     seconds:attempts.reduce((sum,a)=>sum+a.duration,0),
   };

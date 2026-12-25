@@ -241,7 +241,8 @@ export function saveHostedResult(state:Workspace,target:NonNullable<ReturnType<t
   const {owner,id,phone,agentId}=target;
   const row=findCall(state,id);
   const report=parseReport(input,gatewayId);
-  if (!terminal(report.status) || row.phone!==phone || row.agentId!==agentId) return false;
+  if (row.phone!==phone || row.agentId!==agentId || row.campaignId!==target.campaignId) return false;
+  if (!terminal(report.status) && !target.campaignId) return false;
   if (row.gatewayId) {
     if (row.gatewayId!==gatewayId) return false;
     verifiedReceipt(owner,row);

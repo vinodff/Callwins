@@ -4,9 +4,9 @@ import { campaignStats, nextCallingTime, type CampaignRecipient, type LiveCampai
 import { contactHasOptedOut } from "../lib/property";
 import { remoteAdminRequest, remoteMode, remoteOwnerEmail } from "../lib/remote";
 import { listCarrierCallerIds } from "../lib/telephony-gateway";
-import type { Campaign, Workspace } from "../lib/types";
+import type { Campaign, LiveCall, Workspace } from "../lib/types";
 import { readRecipients } from "./recipients";
-import { canManageLiveRecipients, gatewayUrl, type LiveOperator } from "./workspace";
+import { canManageLiveRecipients, gatewayUrl, readVerifiedCarrierCharge, type LiveOperator } from "./workspace";
 
 export interface CampaignRow extends LiveCampaign {
   owner:string;
@@ -66,10 +66,18 @@ export async function saveCampaign(row:CampaignRow) {
   return saved[0];
 }
 
-export function campaignView(row:CampaignRow):LiveCampaign {
+export function campaignView(row:CampaignRow,calls:ReadonlyMap<string,LiveCall>):LiveCampaign {
   const {owner, data, ...publicRow}=row;
   const {agentVersion,recipients,...details}=data;
-  return {...publicRow,data:{...details,recipients:recipients.map(({variables,...rest})=>rest)}};
+  // The final carrier charge can arrive after the last scheduler tick.
+  const results=recipients.map(({variables,attempts,...person})=>({
+    ...person,attempts:attempts.map(attempt=>{
+      const call=calls.get(attempt.id);
+      if (attempt.charge || call?.campaignId!==row.id) return attempt;
+      return {...attempt,charge:readVerifiedCarrierCharge(owner,call)};
+    }),
+  }));
+  return {...publicRow,data:{...details,recipients:results}};
 }
 
 function agentVersion(state:Workspace,agentId:string) {
@@ -171,7 +179,7 @@ export async function manageCampaign(actor:LiveOperator,state:Workspace,input:Re
   if (input.action==="create") {
     const data=prepareCampaign(actor.id,state,input);
     const saved=await rows(await remoteAdminRequest(table,"POST",{owner:actor.id,data},true));
-    return campaignView(saved[0]);
+    return campaignView(saved[0],new Map());
   }
   const row=await getCampaign(actor.id,input.id);
   if (row.revision!==input.revision) throw new ApiError("Review the latest campaign before continuing.",409);
@@ -189,5 +197,5 @@ export async function manageCampaign(actor:LiveOperator,state:Workspace,input:Re
     row.status="cancelled";
   } else throw new ApiError("That action is unavailable for this campaign.",409);
   scheduleNext(row);
-  return campaignView(await saveCampaign(row));
+  return campaignView(await saveCampaign(row),new Map(state.liveCalls?.map(c=>[c.id,c])));
 }

@@ -141,9 +141,15 @@ test("API to scheduled worker to carrier receipts processes one contact at a tim
   const firstId=state.liveCalls![0].id;
   assert.equal(state.liveCalls![0].campaignId,row!.id);
   await authorizeCampaignDial(owner,row!.id,firstId,a,agentId,line);
+  const job=[...jobs.values()][0];
+  Object.assign(job,{status:"connected",connected:Date.now()-25_000,transcript:JSON.stringify([{speaker:"Contact",text:"Hello"}])});
+  await run();
+  assert.equal(state.liveCalls![0].status,"connected");
+  assert.equal(state.liveCalls![0].transcript.length,1);
+  assert.equal(campaignStats(row!).connected,1);
+  assert.ok(campaignStats(row!).seconds>=25);
   assert.equal((await command("pause")).status,200);
   await assert.rejects(authorizeCampaignDial(owner,row!.id,firstId,a,agentId,line),/no longer/);
-  const job=[...jobs.values()][0];
   Object.assign(job,{status:"completed",duration:43,transcript:JSON.stringify([{speaker:"Contact",text:"Hello"}]),
     charge:{currency:"INR",amountMinor:44,billableSeconds:43}});
   await run();
@@ -163,9 +169,15 @@ test("API to scheduled worker to carrier receipts processes one contact at a tim
   assert.equal(campaignStats(row!).connected,1);
   assert.equal(campaignStats(row!).attempts,2);
   assert.equal(state.calls.length,0);
+  // A carrier receipt can arrive after the scheduler has marked the list complete.
+  delete row!.data.recipients[0].attempts[0].charge;
   const list=await (await GET(new NextRequest(endpoint,{headers}))).json();
   assert.equal(list.campaigns[0].owner,undefined);
   assert.equal(list.campaigns[0].data.recipients[0].variables,undefined);
+  assert.equal(list.campaigns[0].data.recipients[0].attempts[0].charge.amountMinor,44);
+  state.liveCalls!.find(call=>call.id===firstId)!.carrierCharge!.amountMinor=500;
+  const changed=await (await GET(new NextRequest(endpoint,{headers}))).json();
+  assert.equal(changed.campaigns[0].data.recipients[0].attempts[0].charge,undefined);
   assert.equal((await command("start")).status,409);
   assert.equal((await post({...input,action:"create"})).status,201);
   assert.equal((await command("start")).status,200);

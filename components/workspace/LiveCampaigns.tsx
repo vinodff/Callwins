@@ -108,11 +108,18 @@ export function LiveCampaigns(props:PanelProps & {live:LiveAccess}) {
   },[]);
   useEffect(()=>{void refresh();return ()=>{version.current++;};},[refresh]);
   const running=items?.some(row=>!!row.next_run);
+  const missingCharge=items?.some(row=>row.data.recipients.some(p=>p.attempts.some(a=>a.status==="completed" && !a.charge)));
   useEffect(()=>{
-    if (!running || intent) return;
+    if (intent) return;
+    if (!running) {
+      if (!missingCharge) return;
+      // Allow time for the carrier's final billing callback, then refresh once.
+      const timer=setTimeout(()=>void refresh(),15_000);
+      return ()=>clearTimeout(timer);
+    }
     const timer=setInterval(()=>{if (!document.hidden) void refresh();},6500);
     return ()=>clearInterval(timer);
-  },[running,intent,refresh]);
+  },[running,missingCharge,intent,refresh]);
   async function change(input:Record<string,unknown>) {
     if (working.current) return;
     working.current=true;

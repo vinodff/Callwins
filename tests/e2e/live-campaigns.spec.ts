@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { readFile } from "node:fs/promises";
 import type { LiveCampaign } from "../../lib/live-campaign";
 
 test("operator reviews an imported live list, confirms the cap, pauses, resumes and exports the results",async ({page},info)=>{
@@ -29,6 +30,7 @@ test("operator reviews an imported live list, confirms the cap, pauses, resumes 
     }
     return route.fulfill({json:{campaign:row}});
   });
+  await page.clock.install();
   await page.goto("/signup");
   await page.getByRole("button",{name:"Try a demo workspace"}).click();
   await expect(page).toHaveURL(/\/workspace/);
@@ -58,14 +60,22 @@ test("operator reviews an imported live list, confirms the cap, pauses, resumes 
   await expect(card.getByText("running",{exact:true})).toBeVisible();
   expect(commands).toEqual(["create","start","pause","start"]);
   row!.status="completed";
-  row!.data.recipients[0].attempts.push({id:crypto.randomUUID(),status:"completed",started:Date.now(),duration:37,charge:{amountMinor:44,currency:"INR",billableSeconds:37}});
+  row!.data.recipients[0].attempts.push({id:crypto.randomUUID(),status:"completed",started:Date.now(),duration:37});
   row!.data.recipients[1].attempts.push({id:crypto.randomUUID(),status:"no-answer",started:Date.now(),duration:0});
   await page.getByRole("button",{name:"Refresh campaigns"}).click();
+  await expect(card.getByText("completed",{exact:true})).toBeVisible();
+  row!.data.recipients[0].attempts[0].charge={amountMinor:44,currency:"INR",billableSeconds:37};
+  await page.clock.fastForward(16_000);
   await expect(card.getByText("₹0.44")).toBeVisible();
   await expect(card.getByRole("link",{name:"Conversations"})).toHaveAttribute("href","/workspace/calls?liveCampaign="+id);
   const file=page.waitForEvent("download");
   await card.getByRole("button",{name:"Export list"}).click();
-  expect((await file).suggestedFilename()).toBe("campaign-"+id+".csv");
+  const download=await file;
+  expect(download.suggestedFilename()).toBe("campaign-"+id+".csv");
+  const csv=await readFile(await download.path(),"utf8");
+  expect(csv).toContain('"37","INR","0.44"');
+  expect(csv).toContain('"no-answer"');
+  expect(csv).toContain('"Number not approved"');
   await page.screenshot({path:info.outputPath("campaign.png"),fullPage:true});
   await page.setViewportSize({width:360,height:830});
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(360);

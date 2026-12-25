@@ -45,16 +45,18 @@ async function reconcile(row:CampaignRow) {
     return;
   }
   attempt.status=job.status;
-  attempt.duration=job.duration;
-  if (["queued","ringing","connected"].includes(job.status)) {scheduleNext(row,now);return;}
+  attempt.duration=job.status==="connected" && job.connected ? Math.max(0,Math.floor((now-job.connected)/1000)) : job.duration;
   if (job.charge) attempt.charge=job.charge;
   if (job.status==="failed" && !job.carrier) pause(row,job.summary || "Carrier unavailable. Check the calling line.");
-  // Repair a lost writeback, without touching the carrier or resubmitting a job.
+  // Keep the workspace current even when nobody has a conversation open.
+  const transcript=JSON.parse(job.transcript);
   await remoteAdminUpdate(row.owner,state=>{
     const call=state.liveCalls?.find(c=>c.id===attempt.id);
-    if (!call || (call.status===job.status && call.gatewayId===job.id && (!job.charge || call.carrierCharge))) return false;
-    return saveHostedResult(state,target,job.id,{...job,transcript:JSON.parse(job.transcript),carrierCharge:job.charge});
+    if (!call || (call.status===job.status && call.gatewayId===job.id && call.duration===attempt.duration &&
+        call.transcript.length>=transcript.length && (!job.charge || call.carrierCharge))) return false;
+    return saveHostedResult(state,target,job.id,{...job,duration:attempt.duration,transcript,carrierCharge:job.charge});
   });
+  if (["queued","ringing","connected"].includes(job.status)) {scheduleNext(row,now);return;}
   finishAttempt(row,attempt,now);
 }
 
