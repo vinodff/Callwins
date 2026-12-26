@@ -47,7 +47,23 @@ const who=/(?:నువ్వు|మీరు) ?ఎవర[ుూ]|ఎవరం�
 const bot=/\b(?:are you|is this) (?:real\b|(?:an? )?(?:human|bot|ai|robot)\b)|(?:మీరు|నువ్వు|మీరేమైనా) (?:రోబో|మనిష|ఏఐ|బాట్)|(?:రోబో|మనిషి?|ఏఐ|బాట్) ?నా|మనిషా|(?:आप|तुम) (?:कोई )?(?:इंसान|रोबोट|बॉट)/u;
 const notAsking=/అడగలే|అడగట్లే|చెప్పొద్దు|చెప్పకండి|వద్దు|\b(?:don t (?:repeat|tell|say|want)|didn t ask|not asking|stop repeating)\b|मत बताइए/u;
 // "Can I speak to you?" asks for the floor, not the name of the speaker.
-const wantsFloor=/^(?:(?:ఏంటి|ఒక్కసారి|నేను|అండి|కాదు|మరి) )*(?:(?:నీతో|మీతో) (?:నేను )?మాట్లాడ(?:తా\S*|గలనా|ొచ్చా|వచ్చా|చ్చా|ాలా|ాలి)|can i (?:speak|talk) (?:to|with) you|क्या मैं आपसे बात कर सकत[ाी] हूँ)(?: అండి| please)?$/u;
+const wantsFloor=/^(?:(?:ఏంటి|ఒక్కసారి|నేను|అండి|కాదు|మరి) )*(?:(?:నీతో|మీతో) (?:నేను )?మాట్లాడ(?:తా\S*|గలనా|ొచ్చా|వచ్చా|చ్చా|ాలా|ాలి)|మాట్లాడ(?:ొచ్చా|వచ్చా|నా)|నా మాట వినండి|ముందు నేను చెప్తా|can i (?:speak|talk)(?: (?:to|with) you)?|let me (?:speak|finish)|क्या मैं आपसे बात कर सकत[ाी] हूँ)(?: అండి| please)?$/u;
+
+// The call record proves which number was dialled. It does not prove where
+// the business obtained it. Never infer a signup, referral or consent history.
+export function asksNumberSource(input:string) {
+  const text=normalizeSpeech(input);
+  if (/(?:^| )(?:నా|మా|ఈ) (?:ఫోన్ |మొబైల్ )?నె?ంబ(?:ర్|రు)(?: |$)/u.test(text)) {
+    return /(?:ఎలా|ఎక్కడ|ఎవరు|ఎవరి నుంచి).{0,45}(?:వచ్చ|దొరిక|పొంద|తీసు|ఇచ్చ|తెలిస|సేకరి)|ఎవరిచ్చ|వచ్చింది ఎలా/u.test(text) &&
+      !/మెసేజ్|వాట్సాప్|ఓటీపీ|\b(?:otp|whatsapp|message)\b/u.test(text);
+  }
+  return /\b(?:(?:how|where) (?:did |do |have )?(?:you|your team|your company) (?:get|got|find|obtain|have)|who (?:gave|sent) you) my (?:phone |mobile )?number\b|मेरा (?:फोन )?नंबर.{0,15}(?:कैसे मिला|कहाँ से|किसने दिया)/u.test(text);
+}
+export function numberSourceReply(language:Language) {
+  if (language==="Telugu") return "మీ నంబర్ మాకు ఎక్కడి నుంచి వచ్చిందో నా దగ్గర వివరాలు లేవండి.";
+  if (language==="English") return "I can’t see how we got your number.";
+  if (language==="Hindi") return "मुझे नहीं दिख रहा कि आपका नंबर हमें कहाँ से मिला।";
+}
 const social=/^(?:(?:హలో|హాయ్|hello|hi) )?(?:(?:మీరు |నువ్వు )?(?:ఎలా ఉన్నారు|ఎలాగున్నారు|ఎలా ఉన్నావ్|ఎలా ఉన్నావు|బాగున్నారా|బాగున్నావా)|how are you|how s it going|कैसे हैं)(?: అండి| మీరు| today)?$/u;
 
 export function conversationIntent(input:string):ConversationTopic|undefined {
@@ -65,7 +81,7 @@ export function conversationIntent(input:string):ConversationTopic|undefined {
 // Use the current utterance only. Prior answers often include the assistant's
 // own name and would otherwise satisfy this check on every turn.
 export function groundedConversationTopic(topic:ConversationTopic,input:string):ConversationTopic {
-  if (!["agent_name","agent_identity","call_reason","repeat_reply","small_talk"].includes(topic)) return topic;
+  if (!["agent_name","agent_identity","call_reason","repeat_reply","small_talk","listen"].includes(topic)) return topic;
   const text=normalizeSpeech(input);
   const direct=conversationIntent(text);
   if (direct) return direct;

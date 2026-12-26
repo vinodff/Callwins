@@ -34,22 +34,27 @@ export function LiveDial({agent,live,close,onQueued,onNumbersChange,initialConta
   const [checking,setChecking]=useState(!!live.callActions?.convoWins && ["English","Hindi","Telugu"].includes(agent.language));
   const [connectionError,setConnectionError]=useState("");
   const productCall=!!agent.product;
+  const pilotPhone=live.fixedRecipient && numbers.length===1 && numbers[0]===phone ? phone : "";
   useEffect(()=>{
     setWebsite("");setSender("");setWhatsApp(false);setConnectionError("");setConfirmed(false);
     const enabled=!!live.callActions?.convoWins && ["English","Hindi","Telugu"].includes(agent.language);
     setChecking(enabled);
     if (!enabled) return;
     let active=true;
-    void api<{connected:boolean;website?:string;sender?:string}>("/api/live/convowins?agent="+encodeURIComponent(agent.id)).then(result=>{
+    void api<{connected:boolean;website?:string;sender?:string;agentId?:string;recipient?:string}>("/api/live/convowins?agent="+encodeURIComponent(agent.id)).then(result=>{
       if (active && result.connected && result.website) {
         setWebsite(result.website);
         setSender(result.sender ?? "");
+        // Only a verified, single-recipient pilot has a standing operator
+        // preference. The customer must still confirm during this call.
+        if (productCall && pilotPhone && result.agentId===agent.id && result.sender &&
+            result.recipient===pilotPhone.slice(-4)) setWhatsApp(true);
       } else if (active && productCall) {
         setConnectionError("WhatsApp is unavailable for this agent. Check the sender in Integrations.");
       }
     }).catch(()=>{if(active)setConnectionError("Could not check ConvoWins. Review Integrations before requesting a link.");}).finally(()=>{if(active)setChecking(false);});
     return ()=>{active=false;};
-  },[live.callActions?.convoWins,agent.language,agent.id,productCall]);
+  },[live.callActions?.convoWins,agent.language,agent.id,productCall,pilotPhone]);
   const [visits,setVisits]=useState(false);
   const [busy,setBusy]=useState(false);
   const [adding,setAdding]=useState(!initialContact && !numbers.length && canManageRecipients);
@@ -77,7 +82,7 @@ export function LiveDial({agent,live,close,onQueued,onNumbersChange,initialConta
     setBusy(true);
     setError("");
     try {
-      const result=await api<{call:LiveCall}>("/api/live",{action:"queue",id:request.current.id,agentId:agent.id,phone,name:contactName,confirmed,...(callerId ? {callerId} : {}),...(whatsapp ? {whatsapp,convoWins:!!website,website} : {}),...(visits ? {visits} : {})});
+      const result=await api<{call:LiveCall}>("/api/live",{action:"queue",id:request.current.id,agentId:agent.id,phone,name:contactName,confirmed,whatsapp,...(callerId ? {callerId} : {}),...(whatsapp ? {convoWins:!!website,website} : {}),...(visits ? {visits} : {})});
       if (result.call.status==="failed" && !result.call.hasReceipt && !initialContact?.callbackId) {
         request.current={fingerprint:"",id:""};
         setConfirmed(false);
@@ -124,7 +129,7 @@ export function LiveDial({agent,live,close,onQueued,onNumbersChange,initialConta
           {(website || (!agent.product && live.callActions?.whatsapp)) && <label className="bd-live-confirm"><input type="checkbox" checked={whatsapp} disabled={busy || checking} onChange={event=>{setWhatsApp(event.target.checked);setConfirmed(false);}}/>{website ? "Send "+(agent.product ? "approved details and " : "")+website+" via ConvoWins after verbal confirmation" : "Send the approved website link if the customer agrees on the call"}</label>}
           {live.callActions?.visits && agent.property && <label className="bd-live-confirm"><input type="checkbox" checked={visits} disabled={busy} onChange={event=>{setVisits(event.target.checked);setConfirmed(false);}}/>Let the customer confirm a site visit or choose a new time</label>}
         </>}
-        <label className="bd-live-confirm"><input type="checkbox" required checked={confirmed} disabled={busy || !phone} onChange={event=>setConfirmed(event.target.checked)}/><span>I have permission to place this real call to {phone || "the selected number"} now.</span></label>
+        <label className="bd-live-confirm"><input type="checkbox" required checked={confirmed} disabled={busy || checking || !phone} onChange={event=>setConfirmed(event.target.checked)}/><span>I have permission to place this real call to {phone || "the selected number"} now.</span></label>
         {error && <p className="bd-alert" role="alert">{error}</p>}
         <div className="bd-actions">
           <Button secondary disabled={busy} onClick={close}>Cancel</Button>

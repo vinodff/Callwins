@@ -12,7 +12,7 @@ import { ensureContactAllowsCalls, fixedTestOperator, readRecipients, type Works
 import { readCallReview } from "./review";
 import { readAction, signAction, type ActionGrant } from "./action-tokens";
 import { requireConvoWins, bridgeReady } from "./convowins";
-import { requireCallLink } from "./pilot-whatsapp";
+import { needsPilotChoice, requireCallLink } from "./pilot-whatsapp";
 import { whatsAppEnabled } from "./whatsapp";
 
 export type LiveOperator = Profile & {trustedIdentity:boolean};
@@ -162,6 +162,10 @@ export async function submitLiveCall(user:LiveOperator, input:Record<string,unkn
     const product=agent.product===undefined ? undefined : readProductFacts(agent.product);
     if (product===null || (product && (shop || property))) throw new ApiError("Check this agent's approved product answers before calling.");
     if (shop===null || (shop && property)) throw new ApiError("Check this agent's approved business details before calling.");
+    if (!campaign && product && typeof input.whatsapp!=="boolean" &&
+        needsPilotChoice({owner:user.id,agentId:agent.id,phone:phone!},jobs)) {
+      throw new ApiError("Choose WhatsApp or voice only for this test in the live call dialog.",409);
+    }
     if (product && whatsapp && !convoLink) throw new ApiError("Connect ConvoWins and approve this product’s website before enabling WhatsApp.",409);
     if (whatsapp && process.env.CALLWINS_DISABLE_WHATSAPP==="true") throw new ApiError("WhatsApp follow-ups are paused.",409);
     if ((whatsapp || visits) && (!process.env.TAALPOST_CALL_ACTIONS_URL || !["English","Hindi","Telugu"].includes(agent.language) ||

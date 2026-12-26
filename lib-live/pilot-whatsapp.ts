@@ -51,6 +51,15 @@ export async function pilotStatus(owner:string,agentId?:string) {
   return {connected:true,agentId:b.agentId,sender:b.sender,recipient:b.phone.slice(-4),website:b.website};
 }
 
+// A prior grant can warn a client about an omitted choice, never authorize
+// another call. A local client may lack the hosted binding.
+export function needsPilotChoice(scope:Scope,calls:readonly {agentId:string;phone:string;followup?:{convoLink?:string}}[]) {
+  if (!fixedTestOperator(scope.owner)) return false;
+  const b=binding(scope.owner);
+  return (b?.agentId===scope.agentId && b.phone===scope.phone) ||
+    calls.some(c=>c.agentId===scope.agentId && c.phone===scope.phone && c.followup?.convoLink?.startsWith(prefix));
+}
+
 export async function requireCallLink(scope:Scope,website:unknown) {
   const b=binding(scope.owner);
   if (!b || scope.agentId!==b.agentId) return requireConvoWins(scope.owner,website);

@@ -5,7 +5,7 @@ import type { Language } from "../lib/types";
 import type { ChatTurn } from "./speech";
 import { playedTopic } from "./spoken-plan";
 import { openingLine, readCallLanguageRequest, refusalGoodbye } from "./conversation-style";
-import { conversationIntent, conversationReply, conversationTopics, groundedConversationTopic, introduction, languageTurn, normalizeSpeech as clean, teluguIdentity, type ConversationTopic } from "./conversation-controls";
+import { asksNumberSource, conversationIntent, conversationReply, conversationTopics, groundedConversationTopic, introduction, languageTurn, normalizeSpeech as clean, numberSourceReply, teluguIdentity, type ConversationTopic } from "./conversation-controls";
 // A line check or a backchannel isn't permission to start the product overview.
 const hesitation=/^(?:yeah|yaar|యా|యార్|ఆ+|అ+|హా+|హ్మ్|హ్మ్మ్|ఉమ్|ఉం|మ్|అహా|హుమ్|ఉహ్|u+h+|u+m+|h*m+)$/u;
 const attention=/^(?:hello|hi|hey|హలో|హాయ్|ఆయ్|ఏవండ[ిీ]|అండ[ిీ]|సార్|మేడం|హెలో|హల్లో|andi|evandi|हेलो|जी)$/u;
@@ -13,6 +13,11 @@ const lineCheck=/^(?:హలో |hello )?(?:(?:నా |మీకు |నా మ�
 const permission=/^(?:(?:ఆ|హా|అవును|అవునండి|అండి|సరే|సరేనండి|ఓకే|ఓకె|ఓకేనండి|yes|ok(?:ay)?|please|yeah|హలో) )*(?:చెప్పు|చెప్పండి|చెప్పండీ|మాట్లాడండి|మాట్లాడొచ్చు|మాట్లాడచ్చు|చెప్పొచ్చు|go ahead|tell me|speak|yes please|बताइए|बोलिए)(?: అండి| please)?$/u;
 const affirmative=/^(?:అవును|సరే|ఓకే|ఓకె|yes|ok(?:ay)?|हाँ)(?: అండి| జీ)?$/u;
 const permissionQuestion=/మాట్లాడొచ్చా|చెప్పనా అండి/u;
+// A transcribed false start ("నేను") doesn't reverse an imperative. Require
+// the complete turn to be an invitation, never a question or a quoted refusal.
+const invitation=/^(?:(?:ఓకే|ఓకె|ఓకేనండి|సరే|సరేనండి|అండి|అదే|అదేనండి|నేను|మీరు|మిమ్మల్ని|ఐ మీన్|జస్ట్|హా|ఆ|అవును|అవునండి|ప్లీజ్) )*(?:మాట్లాడండి|మాట్లాడండీ|చెప్పండి|చెప్పండీ)(?: అండి)?(?: (?:అని )?(?:అన్నాను|చెప్పాను|అంటున్నాను|అన్నా)(?: అంతే| కదా| అండి)?)?$/u;
+const politeOkay=/^(?:సరే(?:నండి)?|ఓకే(?:నండి)?|ఓకె)(?: అండి)?(?: అయితే)?$/u;
+const correctedOkay=/^(?:(?:సరే(?:నండి)?|ఓకే(?:నండి)?|అండి|అదే) )+(?:అని )?(?:అన్నాను|అన్నా|చెప్పాను)(?: సరే(?:నండి)?| ఓకే(?:నండి)?| అంతే| అండి)*$/u;
 const negative=/^(?:లేదు|లేదండి|వద్దు|వద్దండి|కుదరదు|కుదరదండి|no|no thanks)(?: అండి)?$/u;
 
 export function hesitationCue(input:string) {
@@ -97,6 +102,7 @@ const polite=/^(?:thanks|bye|వద్దండి|వద్దు|లేదం�
 export function productSignOff(input:string) {
   const text=clean(input);
   if (!text || text.length>260) return;
+  if (/^(?:(?:లేదు|లేదండి|వద్దండి|ఇక|ఇంక|ఇంకా|ఇంకేం|నేను|ఇప్పుడు|మరి|అండి) )*(?:మాట్లాడను|మాట్లాడనండి|మాట్లాడాలని లేదు|మాట్లాడదలుచుకోలేదు)(?: అండి| సరే| సరేనండి| ఓకే| ఓకేనండి| అంతే)*$/u.test(text)) return "bye";
   // A complete request to stop ends the call. A refusal of just the link,
   // transfer or other offer must leave the rest of the sentence intact.
   if (/^(?:(?:వద్దు|వద్దండి|వద్దులే|వద్దులెండి|వద్దులేండి|లేదండి|సరే|ఇక|ఇంక|ఇంకా|చాలు|అండి|ప్లీజ్) )*(?:మానేయండి|మానెయ్యండి|ఆపేయండి|ఆపెయ్యండి|ముగించండి|వదిలేయండి|వదిలెయ్యండి)(?: అండి| లెండి)?$/u.test(text)) return "bye";
@@ -110,7 +116,7 @@ export function productSignOff(input:string) {
 
 export function listenerCue(input:string) {
   const text=clean(input);
-  return text.length<=30 && acknowledgment.test(text);
+  return text.length<=30 && (acknowledgment.test(text) || politeOkay.test(text));
 }
 
 // A callback preference is recorded in the transcript, never promised as a booking.
@@ -228,7 +234,7 @@ export function productIntent(history:ChatTurn[]):ProductTopic|undefined {
 }
 
 function matchTopic(text:string,prior:ReturnType<typeof priorExchanges>):ProductTopic|undefined {
-  if (permission.test(text) || affirmative.test(text)) return "overview";
+  if (permission.test(text) || invitation.test(text) || affirmative.test(text)) return "overview";
   const users=prior.map(turn=>turn.question);
   if (productLanguageQuestion(text)) return;
   if (!text || /refund|cancel|discount|guarantee|linux|ubuntu|రిఫండ్|గ్యారంటీ|డిస్కౌంట్|లినక్స్|गारंटी|रिफंड/u.test(text)) return;
@@ -405,10 +411,15 @@ export function directProductReply(language:Language,product:ProductFacts,histor
   if (!text) return answerLineCheck(language,product,history.at(-1)?.content ?? "",last);
   const closing=productClosing(language,text,last);
   if (closing) return closing;
+  if (asksNumberSource(text)) return numberSourceReply(language);
   if (language==="Telugu") {
-    if (language===product.language && /^(?:(?:ఐ మీన్|i mean|కాదు|నేను|మీకు|మిమ్మల్ని|అండి) )*(?:మాట్లాడమన్నా|మాట్లాడమన్నాను|చెప్పమన్నా|చెప్పమన్నాను)(?: అంతే| అని| కదా)?$/u.test(text)) {
-      return last && playedTopic(product,last)==="overview" ? "సరే, ఇంకా కాస్త వివరంగా చెప్తా. "+(product.answers.features ?? product.answers.overview) :
-        "సారీ, మీరు నన్ను మాట్లాడమన్నారు కదా. "+product.answers.overview;
+    if (correctedOkay.test(text)) return "ఆ, అర్థమైందండి.";
+    if (language===product.language && ((invitation.test(text) && /అన్నా|చెప్పాను|అంటున్నాను/u.test(text)) ||
+        /^(?:(?:ఐ మీన్|i mean|కాదు|నేను|మీకు|మిమ్మల్ని|అండి) )*(?:మాట్లాడమన్నా|మాట్లాడమన్నాను|చెప్పమన్నా|చెప్పమన్నాను)(?: అంతే| అని| కదా)?$/u.test(text))) {
+      if (last && playedTopic(product,last)==="overview") {
+        return product.answers.features ? "అలాగేనండి. "+product.answers.features : product.answers.overview;
+      }
+      return "సారీ, మీరు నన్ను మాట్లాడమన్నారు కదా. "+product.answers.overview;
     }
     if (/^(?:(?:మేము|నేను|మేం|ఆ|అండి) )*(?:(?:బాగానే |బానే |బాగా )ఉన్నా(?:ను|ము|మండి|నండి)|బాగున్నాను|బాగున్నామండి|బాగున్నానండి)(?: అండి)?$/u.test(text)) {
       return last?.includes("మీరు ఎలా ఉన్నారు") && language===product.language
@@ -469,6 +480,7 @@ export function directProductReply(language:Language,product:ProductFacts,histor
   if (language==="Telugu" && language===product.language) {
     if (negative.test(text) && last?.includes("వినిపిస్తోందా")) return "హలో అండి, ఇప్పుడు వినిపిస్తోందా?";
     if (affirmative.test(text) && last?.includes("వినిపిస్తోందా")) return "ఓకే అండి, ఇప్పుడు మాట్లాడొచ్చా?";
+    if (permissionQuestion.test(last ?? "") && politeOkay.test(text)) return product.answers.overview;
     if (listenerCue(text) && !(affirmative.test(text) && permissionQuestion.test(last ?? ""))) {
       if (last?.includes("డౌట్") || last?.includes("ఇంకేమైనా")) return "సరే అండి.";
       return "ఓకే. ఇంకేమైనా డౌట్స్ ఉన్నాయా?";
@@ -501,7 +513,17 @@ export function directProductReply(language:Language,product:ProductFacts,histor
     const quantity=afterPrice && memory?.minutes && /దాని|ఆ ప్యాక్|దీని/u.test(text) && !/\d/u.test(text) ? memory.minutes+" మినిట్స్" : text;
     return planAnswer(prices,quantity) ?? prices;
   }
-  if ((permission.test(text) || affirmative.test(text)) && last && playedTopic(product,last)==="overview") {
+  if (language==="Telugu" && (invitation.test(text) || permission.test(text)) && last &&
+      product.callReason && last===product.callReason) {
+    // "Go on" after a digression about why we called should advance an
+    // explanation the caller already heard, not restart the opening pitch.
+    const covered=heard.filter(t=>!t.actionReply).slice(-6).map(t=>playedTopic(product,t.content));
+    if (covered.includes("overview")) {
+      if (product.answers.resume && /రెజ్యూమే/u.test(product.answers.overview ?? "") && !covered.includes("resume")) return product.answers.resume;
+      if (product.answers.features && !covered.includes("features")) return product.answers.features;
+    }
+  }
+  if ((permission.test(text) || invitation.test(text) || affirmative.test(text)) && last && playedTopic(product,last)==="overview") {
     if (language==="Telugu") return "ముందు ఏం తెలుసుకోవాలనుకుంటున్నారు?";
     if (language==="English") return "What would you like to know about it?";
     if (language==="Hindi") return "इसके बारे में क्या जानना चाहेंगे?";

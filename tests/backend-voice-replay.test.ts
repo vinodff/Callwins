@@ -11,8 +11,8 @@ import { answerKnowledge } from "../lib-live/knowledge-search";
 import { emptyKnowledge } from "../lib-live/knowledge-policy";
 import { createHandoffDialogue, type HandoffTools } from "../lib-live/handoff-dialogue";
 import { spokenPlan, playedTopic } from "../lib-live/spoken-plan";
-import { groundedConversationTopic } from "../lib-live/conversation-controls";
-import { directProductReply } from "../lib-live/product-dialogue";
+import { asksNumberSource, groundedConversationTopic } from "../lib-live/conversation-controls";
+import { directProductReply, productClosing } from "../lib-live/product-dialogue";
 
 const answers={
   overview:"ప్రాక్టీస్ చేయొచ్చు.",support:"హెల్ప్ పేజీ చూడండి.",
@@ -98,6 +98,101 @@ const saved:ProductFacts={name:"ఇంటర్వ్యూ విన్",spoken
   answers:{...answers,overview:"మీ రెజ్యూమే బట్టి, ఇంటర్వ్యూలో ఆన్సర్ ఎలా చెప్పొచ్చో ఈ టూల్ చూపిస్తుంది. లైవ్‌లో వాడాలంటే అందరూ ఓకే చెప్పాలి.",
     pricing:"20 మినిట్స్‌కి 199 రూపాయలు. 60 మినిట్స్‌కి 499 రూపాయలు. 150 మినిట్స్‌కి 999 రూపాయలు.",
     website:"ఇంటర్వ్యూ విన్ డాట్ లైవ్. ఇంటర్వ్యూ విన్ మధ్యలో స్పేస్ ఇవ్వకండి."}};
+
+// All caller turns of the 131-second test. The corrected call ends at turn 20.
+// Exercise the remaining questions separately so a regression cannot hide there.
+const eveningCall=[
+  "ఓకే అండి, నేను మాట్లాడండి.",
+  "అదే అండి, మాట్లాడండి అన్నాను.",
+  "నేను జస్ట్ మాట్లాడండి, ఎందుకు ఫోన్ చేశారు అండి మీకు?",
+  "ఓకే, చెప్పండి.",
+  "ఓకే, ప్రైస్ ఎంతండి?",
+  "నేను ఒకసారి వాట్సాప్ లో పెట్టండి డీటెయిల్స్.",
+  "మీరు పంపగలరా అండి వాట్సాప్లో పంపండి.",
+  "సరేనండి అయితే.",
+  "సరే, సరేనండి అన్నాను, సరేనండి.",
+  "లేదండి, ఇంకేం మాట్లాడను. సరేనండి.",
+  "ఇంతకీ నా నెంబర్ ఎలా వచ్చిందండి మీ దగ్గరికి?",
+  "మాట్లాడతా.",
+  "ఓకేనండి.",
+  "సరేనండి.",
+  "లేదు.",
+];
+const eveningProduct={...saved,answers:{...saved.answers,
+  resume:"లాగిన్ అయ్యాక మీ రెజ్యూమే, ప్రాజెక్ట్ నోట్స్ యాడ్ చేయొచ్చు.",
+  features:"ఇంటర్వ్యూ, మీటింగ్, గ్రూప్ డిస్కషన్ మోడ్స్ ఉన్నాయి."}};
+const eveningOptions={
+  product:eveningProduct,prediction:"listen",
+  team:{available:async()=>({callbacks:true}),transfer:async()=>assert.fail(),callback:async()=>assert.fail()},
+  lookup:async()=>({product:eveningProduct,revision:1,blocked:["pricing","offers"] as ("pricing"|"offers")[],snippets:[]}),
+};
+
+test("131s call distinguishes a request to explain from wanting the floor and closes on refusal",async t=>{
+  const call=await replay(t,eveningOptions);
+  const q=eveningCall;
+  assert.match(await call.ask(q[0]),/రెజ్యూమే/u);
+  assert.match(await call.ask(q[1]),/మోడ్స్/u);
+  assert.match(await call.ask(q[2]),/ప్రాక్టీస్/u);
+  assert.match(await call.ask(q[3]),/లాగిన్.*రెజ్యూమే/u);
+  assert.match(await call.ask(q[4]),/కన్ఫర్మ్.*టీమ్/u);
+  assert.match(await call.ask(q[5]),/పంపలే.*చెప్పనా/u);
+  const repeated=await call.ask(q[6]);
+  assert.match(repeated,/వాట్సాప్.*(కుదర|పంపలే)/u);
+  assert.doesNotMatch(repeated,/డాట్ లైవ్|వెళ్లింది/u);
+  assert.match(await call.ask(q[7]),/సరే|ఓకే/u);
+  assert.doesNotMatch(await call.ask(q[8]),/టీమ్|మరోసారి|చెప్తారా/u);
+  assert.match(await call.ask(q[9]),/బై|థాంక్స్/u);
+  assert.equal(call.stopped(),true);
+  assert.deepEqual(call.transcript.filter(t=>t.speaker==="Contact").map(t=>t.text),q.slice(0,10));
+  assert.doesNotMatch(call.spoken.join(" "),/వింటున్నా|సరిగ్గా అర్థం కాలేదు|499/u);
+});
+
+test("131s call tail answers number provenance before offering help and waits for a callback time",async t=>{
+  const call=await replay(t,eveningOptions);
+  const q=eveningCall;
+  const source=await call.ask(q[10]);
+  assert.match(source,/నంబర్.*(తెలీద|తెలియద|కనిపించ|వివరాలు లే).*టీమ్/u);
+  assert.doesNotMatch(source,/రిజిస్టర్|ఫారం|వెబ్‌సైట్/u);
+  assert.match(await call.ask(q[11]),/తర్వాత కాల్/u);
+  assert.match(await call.ask(q[12]),/టైమ్/u);
+  assert.match(await call.ask(q[13]),/ఇంకేమైనా/u);
+  assert.match(await call.ask(q[14]),/బై/u);
+  assert.equal(call.stopped(),true);
+  assert.deepEqual(call.transcript.filter(t=>t.speaker==="Contact").map(t=>t.text),q.slice(10));
+  assert.equal(call.requests(),0);
+});
+
+test("separate permission, a request for the floor, a declined offer and a full sign-off",()=>{
+  for (const words of ["మీరే మాట్లాడండి","ఓకే అండి, నేను మాట్లాడండి","మీరు మాట్లాడండి","మాట్లాడండి అన్నాను"]) {
+    assert.notEqual(groundedConversationTopic("listen",words),"listen");
+  }
+  for (const words of ["నేను మాట్లాడనా?","మీతో మాట్లాడొచ్చా?","నా మాట వినండి"]) {
+    assert.equal(groundedConversationTopic("listen",words),"listen");
+  }
+  for (const words of ["నేను మీ టీమ్‌తో మాట్లాడను","ఇప్పుడు మాట్లాడను కానీ ప్రైస్ ఎంత?","మాట్లాడను అని చెప్పానా?"]) {
+    assert.equal(productClosing("Telugu",words),undefined);
+  }
+  for (const words of ["నా నంబర్ ఎవరిచ్చారు?","మీకు నా నెంబర్ ఎక్కడ దొరికింది?", "How did you get my number?"]) {
+    assert.ok(asksNumberSource(words));
+  }
+  for (const words of ["నా నంబర్ కి మెసేజ్ ఎలా వచ్చింది?", "How do I get my number changed?", "నా నంబర్ కి పంపండి"]) {
+    assert.equal(asksNumberSource(words),false);
+  }
+});
+
+test("the same WhatsApp turns on an enabled call still require unambiguous confirmation",async t=>{
+  const actions:string[]=[];
+  const call=await replay(t,{...eveningOptions,run:async request=>{
+    actions.push(request.action);return {status:"accepted",priceWithheld:true};
+  }});
+  await call.ask(eveningCall[4]);
+  assert.match(await call.ask(eveningCall[5]),/లింక్.*నంబర్/u);
+  assert.match(await call.ask(eveningCall[6]),/ఈ నంబర్.*పంపనా/u);
+  assert.equal(actions.length,0);
+  await call.ask("ఈ నెంబర్కే పంపు");
+  await call.ask("ఈ నెంబర్కే పంపు");
+  assert.deepEqual(actions,["whatsapp.send"]);
+});
 
 // The 127-second WhatsApp test. Replay caller events only, with the original
 // overlap, an adversarial small_talk prediction and an offline delivery receipt.

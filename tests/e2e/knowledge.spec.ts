@@ -60,6 +60,50 @@ test("product owner imports PDF text, reviews changed pricing and restores an ea
   expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
 });
 
+test("a verified fixed pilot loads the WhatsApp choice before confirmation and honors opt-out",async({page})=>{
+  const phone="+919000000001",callerId="+919000000002";
+  const signup=await page.request.post("/api/auth/signup",{data:{
+    name:"Pilot owner",email:"pilot-"+crypto.randomUUID()+"@example.test",password:"pilot-fixture-321",
+  }});
+  expect(signup.ok()).toBe(true);
+  const result=await page.request.post("/api/workspace",{data:{
+    type:"agent.save",name:"Pilot QA",language:"Telugu",voice:"Mira",brief:"Answer product questions.",
+    product:{name:"Example",language:"Telugu",answers:{overview:"Practice on desktop."}},
+  }});
+  const agentId=(await result.json()).agents[0].id;
+  const choices:boolean[]=[];
+  await page.route(/\/api\/live(?:\?|$)/,route=>{
+    if (route.request().method()==="POST") {
+      choices.push(route.request().postDataJSON().whatsapp);
+      return route.fulfill({status:409,json:{error:"Simulated test only"}});
+    }
+    return route.fulfill({json:{enabled:true,canManageRecipients:true,fixedRecipient:true,numbers:[phone],calls:[],
+      callActions:{whatsapp:false,convoWins:true,visits:false}}});
+  });
+  await page.route("**/api/live/caller-ids",route=>route.fulfill({json:{callerIds:[callerId],defaultCallerId:callerId}}));
+  const gate=Promise.withResolvers<void>();
+  await page.route("**/api/live/convowins?agent=*",async route=>{
+    await gate.promise;
+    await route.fulfill({json:{connected:true,website:"https://example.test/",sender:"1234",agentId,recipient:"0001"}});
+  });
+  await page.goto("/workspace/agents");
+  await page.getByRole("button",{name:"Place live test call"}).click();
+  const modal=page.getByRole("dialog");
+  const confirm=modal.getByRole("checkbox",{name:/I have permission/});
+  await expect(confirm).toBeDisabled();
+  gate.resolve();
+  const offer=modal.getByRole("checkbox",{name:/via ConvoWins/});
+  await expect(offer).toBeChecked();
+  await modal.getByLabel("Contact name").fill("Pilot QA");
+  await confirm.check();
+  await offer.uncheck();
+  await expect(confirm).not.toBeChecked();
+  await confirm.check();
+  await modal.getByRole("button",{name:"Place real call"}).click();
+  await expect(modal.getByText("Simulated test only")).toBeVisible();
+  expect(choices).toEqual([false]);
+});
+
 test("operators choose the team time zone and explicitly enable message consent on each live dial",async ({page})=>{
   const phone="+12025550123",staff="+919999999999",callerId="+12025550124";
   await page.route(/\/api\/live(?:\?|$)/,route=>{
@@ -68,7 +112,7 @@ test("operators choose the team time zone and explicitly enable message consent 
       callActions:{whatsapp:false,convoWins:true,visits:false}}});
   });
   await page.route("**/api/live/caller-ids",route=>route.fulfill({json:{callerIds:[callerId],defaultCallerId:callerId}}));
-  await page.route("**/api/live/convowins",route=>route.fulfill({json:{connected:true,website:"https://example.test/"}}));
+  await page.route("**/api/live/convowins?agent=*",route=>route.fulfill({json:{connected:true,website:"https://example.test/"}}));
   let settings={number:"",days:[1,2,3,4,5],start:"09:00",end:"17:00",timeZone:"Asia/Kolkata",callbacks:false};
   await page.route("**/api/live/handoff?*",route=>{
     if(route.request().method()==="POST") settings=route.request().postDataJSON();

@@ -362,6 +362,9 @@ export function createCallFollowupDialogue(language:Language,grant:CallFollowupG
     if (whatsapp) {
       if (!grant.whatsapp) {
         if (whatsapp==="messageOnly") return {text:wording.messageOnly};
+        if (language==="Telugu" && !skipSpokenSite && previous?.kind==="spokenSite" && whatsapp==="capability" && /పంపండి|పెట్టండి/u.test(words)) {
+          return {text:"మీకు మెసేజ్ కావాలని అర్థమైందండి. ఈ కాల్‌లో వాట్సాప్‌కి పంపలేను. ఇక్కడే వివరాలు చెప్పగలను."};
+        }
         if (skipSpokenSite || previous?.kind==="spokenSite" ||
             (whatsapp==="capability" && /లేదా|కాదా|yes or no|or not/u.test(words))) return {text:wording.cannotSend};
         if (!website) return {text:wording.whatsappUnavailable};
@@ -371,7 +374,8 @@ export function createCallFollowupDialogue(language:Language,grant:CallFollowupG
       if (whatsappStatus) return whatsappReply(whatsappStatus,true,whatsapp==="capability");
       const topics=preceding?.kind==="whatsapp" && (whatsapp==="messageOnly" || whatsapp==="capability")
         ? preceding.topics : requestedTopics(words,context);
-      const prompt=whatsapp==="messageOnly" ? wording.confirmWithLink :
+      const prompt=language==="Telugu" && preceding?.kind==="whatsapp" && whatsapp==="capability"
+        ? "అవునండి. లింక్‌తో సహా ఈ నంబర్‌కే పంపనా?" : whatsapp==="messageOnly" ? wording.confirmWithLink :
         whatsapp==="capability" ? wording.canRequest+" "+wording.askWhatsApp : wording.askWhatsApp;
       return ask({kind:"whatsapp",stepId:randomUUID(),expiry:Date.now()+maxOfferAge,topics},prompt);
     }

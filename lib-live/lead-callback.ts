@@ -42,6 +42,6 @@ export async function dispatchLeadCallback(agentId:string,secret:string,token:st
   }
   // Reuse the intake ID across concurrent requests, timeouts and webhook replays.
   // A caller can never pass a retry command, caller ID or follow-up grant here.
-  const call=await submitLiveCall(actor,{action:"queue",id:lead.id,agentId,name:lead.name,phone,confirmed:true},update);
+  const call=await submitLiveCall(actor,{action:"queue",id:lead.id,agentId,name:lead.name,phone,confirmed:true,whatsapp:false},update);
   return {simulated:false,callbackId:lead.id,callId:call.id,status:call.status};
 }

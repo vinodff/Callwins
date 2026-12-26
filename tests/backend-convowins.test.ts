@@ -10,7 +10,7 @@ import { requireConvoWins, requestedDetails } from "../lib-live/convowins";
 import { createCallFollowupDialogue, type CallFollowupRequest } from "../lib-live/call-followup";
 import { emptyKnowledge } from "../lib-live/knowledge-policy";
 import { pilotStatus, requireCallLink, resolveCallLink } from "../lib-live/pilot-whatsapp";
-import { gatewayKey } from "../lib-live/workspace";
+import { gatewayKey, submitLiveCall } from "../lib-live/workspace";
 
 test("one pilot agent can use a pinned sender without exposing its inbox or granting campaigns access",async t=>{
   const owner=randomUUID(),agentId=randomUUID(),senderOwner=randomUUID(),link=randomUUID();
@@ -20,6 +20,7 @@ test("one pilot agent can use a pinned sender without exposing its inbox or gran
   const email="operator@example.invalid";
   const config={SUPABASE_URL:"https://example.invalid",SUPABASE_SECRET_KEY:"sb_secret_test",
     TAALPOST_CALL_ACTIONS_URL:"https://example.invalid",CONVOWINS_CALL_KEY:"s".repeat(64),
+    TAALPOST_TELEPHONY_URL:"https://voice.example.invalid/jobs",TAALPOST_TELEPHONY_TOKEN:randomUUID(),TAALPOST_ENABLE_LIVE_CALLS:"true",
     CALLWINS_FIXED_TEST_OPERATOR_ID:owner,TAALPOST_LIVE_TEST_NUMBERS:phone,TAALPOST_LIVE_OPERATOR_EMAILS:email,
     CALLWINS_PILOT_WHATSAPP:JSON.stringify(grant)};
   const before={...process.env};
@@ -39,6 +40,20 @@ test("one pilot agent can use a pinned sender without exposing its inbox or gran
   assert.deepEqual(await pilotStatus(owner,agentId),{connected:true,website,agentId,sender,recipient:"0001"});
   const pinned=await requireCallLink(scope,website);
   assert.ok(!pinned.includes(link) && !pinned.includes(senderOwner));
+  const operator={id:owner,email,name:"Test",trustedIdentity:true};
+  const state=emptyWorkspace(operator);
+  state.agents.push({id:agentId,name:"Test",language:"Telugu",voice:"Mira",brief:"Product help",product,createdAt:new Date().toISOString()});
+  const queued:boolean[]=[];
+  const dial=(choice:Record<string,unknown>)=>submitLiveCall(operator,{
+    action:"queue",id:randomUUID(),phone,name:"Test",agentId,confirmed:true,...choice,
+  },async change=>{change(state);return state;},async (_url,init)=>{
+    queued.push(!!JSON.parse(String(init?.body)).followup?.whatsapp);
+    return Response.json({id:randomUUID()});
+  });
+  await assert.rejects(dial({}),/WhatsApp or voice only/);
+  const call=await dial({whatsapp:true,convoWins:true,website});
+  assert.equal(call.followup?.convoLink,pinned);
+  state.liveCalls![0].status="completed";
   assert.deepEqual(await resolveCallLink(scope,pinned),{owner:senderOwner,link});
   await assert.rejects(requireCallLink({...scope,phone:"+919000000002"},website),/connection changed/);
   await assert.rejects(requireCallLink(scope,"https://wrong.invalid/"),/connection changed/);
@@ -54,6 +69,9 @@ test("one pilot agent can use a pinned sender without exposing its inbox or gran
   process.env.TAALPOST_LIVE_TEST_NUMBERS=phone;
   delete process.env.CALLWINS_PILOT_WHATSAPP;
   await assert.rejects(resolveCallLink(scope,pinned),/connection changed/);
+  await assert.rejects(dial({}),/WhatsApp or voice only/);
+  await dial({whatsapp:false});
+  assert.deepEqual(queued,[true,false]);
 });
 
 test("bridge uses a verified owner and pins the website even if the connection changes",async t=>{

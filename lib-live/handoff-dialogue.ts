@@ -1,6 +1,7 @@
 import type { Language } from "../lib/types";
 import type { Turn } from "./gateway-protocol";
 import type { HandoffContext } from "./handoff-workspace";
+import { asksNumberSource, numberSourceReply } from "./conversation-controls";
 
 type Reply={text:string;heard?:()=>void};
 export interface HandoffDialogue {
@@ -67,7 +68,7 @@ const lines={
 };
 const script=(language:Language)=>language==="Telugu" || language==="Hindi" ? lines[language] : lines.English;
 const clean=(s:string)=>s.normalize("NFC").toLowerCase().replace(/[\u200c\u200d]/gu,"").replace(/[\p{P}\s]+/gu," ").trim();
-const positive=/^(?:yes|yes please|yeah|sure|go ahead|connect me|please do|ok(?:ay)?|అవును|అవునండి|సరే|సరేనండి|ఓకే|కలపండి|చేయండి|చెప్పండి|కనెక్ట్ చేయండి|హా|హా అండి|हाँ|हां|ठीक है|कर दीजिए|जी हाँ|avunu|sare)(?: please| అండి| जी)?$/u;
+const positive=/^(?:yes|yes please|yeah|sure|go ahead|connect me|please do|ok(?:ay)?|అవును|అవునండి|సరే|సరేనండి|ఓకే|ఓకేనండి|ఓకె|కలపండి|చేయండి|చెప్పండి|కనెక్ట్ చేయండి|హా|హా అండి|हाँ|हां|ठीक है|कर दीजिए|जी हाँ|avunu|sare)(?: please| అండి| जी)?$/u;
 // Backchannels can check availability but never place a call or save a lead.
 const explicitYes=/^(?:yes|yes please|అవును|అవునండి|avunu|हाँ|हां|जी हाँ)(?: అండి| जी)?$/u;
 const allowTransfer=/^(?:(?:yes |please )?connect me(?: now)?|(?:అవును |సరే )?(?:కలపండి|కాల్ కలపండి|కనెక్ట్ చేయండి)|बात करा दीजिए|कनेक्ट कीजिए)(?: please| అండి| जी)?$/u;
@@ -104,6 +105,7 @@ function contextFor(turns:readonly Turn[],language:Language):HandoffContext {
   for (const turn of [...turns].reverse()) {
     if (turn.speaker!=="Contact") continue;
     const text=clean(turn.text);
+    if (asksNumberSource(text)) return {language,topic:"contact source enquiry"};
     if (/price|pricing|cost|billing|subscription|ధర|రేటు|ప్రైస్|ఎంత|कीमत/u.test(text)) return {language,topic:"pricing verification"};
     if (/install|setup|download|ఇన్స్టాల్|ఇన్‌స్టాల్|డౌన్లోడ్|సెటప్|इंस्टॉल/u.test(text)) return {language,topic:"installation"};
     if (/interview|mcq|ఇంటర్వ్యూ|ఎంసీక్యూ/u.test(text)) return {language,topic:"interview features"};
@@ -151,11 +153,12 @@ export function createHandoffDialogue(tools:HandoffTools):HandoffDialogue {
     requested(input){return request(clean(input));},
     observe(text,turns,language) {
       const last=turns.findLast(row=>row.speaker==="Agent")?.text ?? "";
-      if (!priceHeld.test(text) && !(unclear.test(text) && unclear.test(last))) return text;
+      const keepAnswer=priceHeld.test(text) || text===numberSourceReply(language);
+      if (!keepAnswer && !(unclear.test(text) && unclear.test(last))) return text;
       const l=script(language);
       if (last.includes(l.offer)) return text;
       offer=l.offer;
-      return (priceHeld.test(text) ? text+" " : "")+offer;
+      return (keepAnswer ? text+" " : "")+offer;
     },
     async respond(input,turns,signal,language) {
       if (signal.aborted || closed) return;
@@ -171,6 +174,7 @@ export function createHandoffDialogue(tools:HandoffTools):HandoffDialogue {
       const wasActive=!!active;
       if (active) {active.abort();active=undefined;}
       if (negative.test(text)) return decline.test(text) && (previous || offered || wasActive) ? {text:l.cancel} : undefined;
+      if (asksNumberSource(text)) return;
       if (identity.test(text) || otherTopic.test(text)) return;
       if (!text) return;
       const timingQuestion=asksAvailability(text,!!(offered || previous));
@@ -200,6 +204,10 @@ export function createHandoffDialogue(tools:HandoffTools):HandoffDialogue {
         if (needsCallback || timingReply) {
           if (!available.callbacks) return {text:l.unavailable};
           if (alternative.test(input)) return prompt(l.same,{step:"time",context});
+          if (language==="Telugu" && previous?.step==="time" && yes && !time) {
+            // An acknowledgment gives us neither a time nor consent to book.
+            return {text:"కాల్‌బ్యాక్ ఇంకా పెట్టలేదండి. ఇంకేమైనా డౌట్స్ ఉన్నాయా?"};
+          }
           if (!time) return prompt(l.when,{step:"time",context});
           const bareDay=language==="Telugu" && /రేపు/u.test(text) && !whenWords.test(text.replace(/రేపు/gu,""));
           if (bareDay) return prompt("రేపు ఏ టైమ్‌కి కాల్ చేస్తే మీకు వీలుగా ఉంటుంది?",{step:"time",context,day:"రేపు"});

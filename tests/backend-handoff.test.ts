@@ -101,6 +101,16 @@ test("only explicit assent after playback can attempt one transfer and failed tr
   assert.deepEqual(calls,[number]);
 });
 
+test("a polite acknowledgment without a time cannot hold the following topic hostage",async()=>{
+  const {ask,saved,handoff}=dialogue(false);
+  await ask("ఫోన్ చేయండి రేపు");
+  assert.match(await ask("ఓకేనండి"),/ఇంకేమైనా/u);
+  assert.equal(handoff.pending(),false);
+  assert.equal(await ask("అవును"),"");
+  assert.equal(await ask("నాకు రేపు పొద్దున ఇంటర్వ్యూ ఉంది, యాప్ ఎలా ఇన్‌స్టాల్ చేసుకోవాలి?"),"");
+  assert.deepEqual(saved,[]);
+});
+
 test("a callback day survives a separate time answer and requires played confirmation",async()=>{
   for (const [time,expected] of [["ఐదు గంటలకు","రేపు ఐదు గంటలకు"],["ఇవాళ ఐదు గంటలకు","ఇవాళ ఐదు గంటలకు"]]) {
     const {ask,saved}=dialogue(false);
