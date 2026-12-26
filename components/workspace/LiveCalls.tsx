@@ -6,7 +6,7 @@ import { api, messageOf } from "./http";
 import { AddRecipient, useCallerIds } from "./Numbers";
 import { Button, duration, InlineLink, Modal, timeStamp } from "./ui";
 
-export type LiveAccess = {enabled:boolean; canManageRecipients:boolean; fixedRecipient?:boolean; numbers:string[]; callActions?:{whatsapp:boolean;visits:boolean}};
+export type LiveAccess = {enabled:boolean; canManageRecipients:boolean; fixedRecipient?:boolean; numbers:string[]; callActions?:{whatsapp:boolean;visits:boolean;convoWins?:boolean}};
 export const liveStatusLabel:Record<LiveCall["status"],string> = {
   submitting:"Submitting request", unconfirmed:"Receipt unconfirmed", queued:"Queued", ringing:"Ringing",
   connected:"Connected", completed:"Completed", failed:"Failed", "no-answer":"No answer", busy:"Busy",
@@ -29,6 +29,19 @@ export function LiveDial({agent,live,close,onQueued,onNumbersChange,initialConta
   const [callerId,setCallerId]=useState("");
   const [confirmed,setConfirmed]=useState(false);
   const [whatsapp,setWhatsApp]=useState(false);
+  const [website,setWebsite]=useState("");
+  const [checking,setChecking]=useState(!!live.callActions?.convoWins && ["English","Hindi","Telugu"].includes(agent.language));
+  const [connectionError,setConnectionError]=useState("");
+  useEffect(()=>{
+    if (!live.callActions?.convoWins || !["English","Hindi","Telugu"].includes(agent.language)) return;
+    let active=true;
+    void api<{connected:boolean;website?:string}>("/api/live/convowins").then(result=>{
+      if (active && result.connected && result.website) {
+        setWebsite(result.website);
+      }
+    }).catch(()=>{if(active)setConnectionError("Could not check ConvoWins. Review Integrations before requesting a link.");}).finally(()=>{if(active)setChecking(false);});
+    return ()=>{active=false;};
+  },[live.callActions?.convoWins,agent.language]);
   const [visits,setVisits]=useState(false);
   const [busy,setBusy]=useState(false);
   const [adding,setAdding]=useState(!initialContact && !numbers.length && canManageRecipients);
@@ -48,15 +61,15 @@ export function LiveDial({agent,live,close,onQueued,onNumbersChange,initialConta
   },[adding]);
   async function dial(e:FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (submitting.current || !confirmed || !phone || !name.trim() || !callerReady) return;
+    if (checking || submitting.current || !confirmed || !phone || !name.trim() || !callerReady) return;
     const contactName=name.trim();
-    const fingerprint=JSON.stringify([agent.id,phone,contactName,callerId,whatsapp,visits]);
+    const fingerprint=JSON.stringify([agent.id,phone,contactName,callerId,whatsapp,website,visits]);
     if (request.current.fingerprint!==fingerprint) request.current={fingerprint,id:initialContact?.callbackId ?? crypto.randomUUID()};
     submitting.current=true;
     setBusy(true);
     setError("");
     try {
-      const result=await api<{call:LiveCall}>("/api/live",{action:"queue",id:request.current.id,agentId:agent.id,phone,name:contactName,confirmed,...(callerId ? {callerId} : {}),...(whatsapp ? {whatsapp} : {}),...(visits ? {visits} : {})});
+      const result=await api<{call:LiveCall}>("/api/live",{action:"queue",id:request.current.id,agentId:agent.id,phone,name:contactName,confirmed,...(callerId ? {callerId} : {}),...(whatsapp ? {whatsapp,convoWins:!!website,website} : {}),...(visits ? {visits} : {})});
       if (result.call.status==="failed" && !result.call.hasReceipt && !initialContact?.callbackId) {
         request.current={fingerprint:"",id:""};
         setConfirmed(false);
@@ -97,14 +110,16 @@ export function LiveDial({agent,live,close,onQueued,onNumbersChange,initialConta
         {callerRequired && !otherCallers.length && <p className="bd-form-note" role="status">No active Vobiz caller ID is available. Check your numbers in Integrations.</p>}
         {callers.error && <div className="bd-alert" role="status">Couldn’t check your caller ID. Try again before placing a call. <button className="bd-textlink" type="button" onClick={()=>{setCallerId("");setConfirmed(false);callers.refresh();contactNameInput.current?.focus();}}>Retry caller ID check</button></div>}
         {["English","Hindi","Telugu"].includes(agent.language) && <>
-          {live.callActions?.whatsapp && <label className="bd-live-confirm"><input type="checkbox" checked={whatsapp} disabled={busy} onChange={event=>setWhatsApp(event.target.checked)}/>Send the approved website link if the customer agrees on the call</label>}
-          {live.callActions?.visits && agent.property && <label className="bd-live-confirm"><input type="checkbox" checked={visits} disabled={busy} onChange={event=>setVisits(event.target.checked)}/>Let the customer confirm a site visit or choose a new time</label>}
+          {checking && <p role="status">Checking WhatsApp connection…</p>}
+          {connectionError && <p role="status">{connectionError}</p>}
+          {(website || (!agent.product && live.callActions?.whatsapp)) && <label className="bd-live-confirm"><input type="checkbox" checked={whatsapp} disabled={busy || checking} onChange={event=>{setWhatsApp(event.target.checked);setConfirmed(false);}}/>{website ? "Send "+(agent.product ? "approved details and " : "")+website+" via ConvoWins after verbal confirmation" : "Send the approved website link if the customer agrees on the call"}</label>}
+          {live.callActions?.visits && agent.property && <label className="bd-live-confirm"><input type="checkbox" checked={visits} disabled={busy} onChange={event=>{setVisits(event.target.checked);setConfirmed(false);}}/>Let the customer confirm a site visit or choose a new time</label>}
         </>}
         <label className="bd-live-confirm"><input type="checkbox" required checked={confirmed} disabled={busy || !phone} onChange={event=>setConfirmed(event.target.checked)}/><span>I have permission to place this real call to {phone || "the selected number"} now.</span></label>
         {error && <p className="bd-alert" role="alert">{error}</p>}
         <div className="bd-actions">
           <Button secondary disabled={busy} onClick={close}>Cancel</Button>
-          <Button type="submit" busy={busy} disabled={!phone || !confirmed || !name.trim() || !callerReady}><PhoneCall size={15} aria-hidden="true"/>Place real call</Button>
+          <Button type="submit" busy={busy} disabled={checking || !phone || !confirmed || !name.trim() || !callerReady}><PhoneCall size={15} aria-hidden="true"/>Place real call</Button>
         </div>
       </form>
     </>}

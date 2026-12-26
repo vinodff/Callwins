@@ -1,0 +1,9 @@
+.panel { display: grid; gap: 16px; overflow-wrap: anywhere; font-size: 14px; }
+.panel > * { min-width: 0; }
+.panel > form { border-top: 1px solid var(--bd-line); padding-top: 16px; }
+.panel [role="status"]:empty { display: none; }
+.panel h3 { font-size: 15px; }
+.panel summary { cursor: pointer; color: var(--bd-violet); }
+.panel details p { max-height: 160px; overflow: auto; white-space: pre-line; margin-top: 8px; font-size: 13px; line-height: 1.6; }
+.card { border: 1px solid var(--bd-line); border-radius: 12px; padding: 14px; display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }
+.line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }

@@ -77,6 +77,7 @@ function Confirm({intent,busy,error,close,submit}:{intent:Intent;busy:boolean;er
     <strong>{data.name}</strong>
     {cancel ? <p>Cancel all remaining calls and retries? Any call already placed can finish. You can’t restart a cancelled campaign.</p> : <>
       <p>{data.agentName} will call from {data.callerId}. Carrier and voice charges apply.</p>
+      {data.followupWebsite && <p>WhatsApp follow-up is enabled for {data.followupWebsite} after each recipient’s verbal confirmation.</p>}
       <p>{remaining.length} waiting · Up to {data.maxAttempts-campaignStats(row).attempts} further attempts · 1 channel</p>
       <p className="bd-form-note">Earliest start {when(nextCallingTime(data,Date.now()))}. {data.stopAt && "Stop by "+when(data.stopAt)+". "}{data.retryDelays?.length ? "Retry unanswered calls after "+data.retryDelays.join(", ")+" minutes." : "No automatic retries."}</p>
       <div className={styles.names}>{remaining.map(p=><div key={p.phone}>{p.name} · {p.phone}</div>)}</div>
@@ -171,7 +172,7 @@ export function LiveCampaigns(props:PanelProps & {live:LiveAccess}) {
         {expanded && <CampaignResults row={row}/>}
       </article>;
     })}
-    {create && <Modal title="New live campaign" close={close}><CampaignEditor {...props} busy={busy} existing={null} close={close} saveLive={input=>change({...input,action:"create"})}/></Modal>}
+    {create && <Modal title="New live campaign" close={close}><CampaignEditor {...props} canFollowUp={props.live.callActions?.convoWins} busy={busy} existing={null} close={close} saveLive={input=>change({...input,action:"create"})}/></Modal>}
     {intent && <Confirm intent={intent} error={error} busy={busy} close={close} submit={()=>void change({action:intent.action,id:intent.row.id,revision:intent.row.revision,confirmed:true,maxAttempts:intent.row.data.maxAttempts})}/>}
   </div>;
 }

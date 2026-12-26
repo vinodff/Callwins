@@ -14,6 +14,10 @@
     "worker": "tsx lib-extra/campaign-worker.ts",
     "worker:missed-calls": "node --env-file-if-exists=.env.local --import tsx lib-extra/missed-call-alert-worker.ts",
     "typecheck": "tsc --noEmit",
+    "voice:check": "node --env-file-if-exists=.env.local --import tsx scripts/voice-readiness.ts",
+    "voice:replay": "tsx --test tests/backend-voice-replay.test.ts",
+    "voice:loopback": "node --env-file-if-exists=.env.local --import tsx scripts/voice-loopback.ts",
+    "voice:listening": "node --env-file-if-exists=.env.local --import tsx scripts/voice-listening.ts",
     "test": "tsx --test tests/backend*.test.ts",
     "test:e2e": "playwright test"
   },
@@ -28,6 +32,7 @@
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "tsx": "^4.20.0",
+    "unpdf": "3.1.0",
     "ws": "8.23.1"
   },
   "devDependencies": {

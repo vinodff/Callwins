@@ -1,5 +1,6 @@
 import { remoteAdminRequest } from "../lib/remote";
 import type { LiveCallReview, LiveCarrierCharge } from "../lib/types";
+import type { TransferState } from "./handoff-carrier";
 import { RequestError, uuid, type Row } from "./gateway-protocol";
 
 const table="/rest/v1/callwins_voice_jobs";
@@ -9,8 +10,9 @@ export interface HostedJob extends Row {
   media_claimed:boolean;
   review:LiveCallReview|null;
   charge:LiveCarrierCharge|null;
+  handoff?:TransferState|null;
 }
-type JobPatch=Partial<Pick<HostedJob,"transcript"|"status"|"connected"|"carrier"|"summary"|"media_claimed"|"duration"|"review"|"charge">>;
+type JobPatch=Partial<Pick<HostedJob,"transcript"|"status"|"connected"|"carrier"|"summary"|"media_claimed"|"duration"|"review"|"charge"|"handoff">>;
 async function firstRow(response:Response):Promise<HostedJob|undefined> {
   if (!response.ok) throw new RequestError(503,"The call store is unavailable.");
   const rows:HostedJob[]=await response.json();

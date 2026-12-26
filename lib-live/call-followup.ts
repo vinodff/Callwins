@@ -1,13 +1,18 @@
 import { randomUUID } from "node:crypto";
+import { productTopics, type ProductTopic } from "../lib/product-facts";
 import type { Language } from "../lib/types";
+import { productIntent } from "./product-dialogue";
+import type { ChatTurn } from "./speech";
 
 export type CallFollowupGrant = {token:string; whatsapp:boolean; visits:boolean};
 export type CallFollowupAction = "whatsapp.send" | "visit.options" | "visit.change.options" | "visit.confirm" | "visit.change.confirm";
-export type CallFollowupRequest = {token:string; action:CallFollowupAction; slotId?:string; stepId:string};
+export type CallFollowupRequest = {token:string; action:CallFollowupAction; slotId?:string; stepId:string;
+  consent?:true; confirmedAt?:number; language?:Language; topics?:ProductTopic[]};
+type FollowupContext = {language?:Language;topic?:string;turns?:readonly {speaker:string;text:string;actionReply?:boolean}[]};
 type Offer = {id:string; startsAt:string};
 type ActionStatus = "accepted" | "sending" | "booked" | "rescheduled" | "already-booked" |
   "conflict" | "unavailable" | "blocked" | "failed" | "unknown" | "options";
-export type CallFollowupResponse = {status: ActionStatus; slots?: Offer[]; startsAt?:string};
+export type CallFollowupResponse = {status: ActionStatus; slots?: Offer[]; startsAt?:string; priceWithheld?:boolean};
 export type RunCallFollowup = (request:CallFollowupRequest,signal:AbortSignal)=>Promise<CallFollowupResponse>;
 type ActionReply = {text:string;heard?:()=>void};
 
@@ -26,10 +31,11 @@ function validTime(value:unknown):value is string {
 }
 function readResponse(value:unknown):CallFollowupResponse {
   if (!value || typeof value!=="object") return {status:"unknown"};
-  const {status,startsAt,slots}=value as Partial<CallFollowupResponse>;
+  const {status,startsAt,slots,priceWithheld}=value as Partial<CallFollowupResponse>;
   if (!status || !knownStatuses.has(status)) return {status:"unknown"};
   return {
     status,
+    ...(priceWithheld===true ? {priceWithheld:true} : {}),
     ...(validTime(startsAt) ? {startsAt} : {}),
     ...(status==="options" && Array.isArray(slots) ? {
       slots:slots.slice(0,5).filter(slot=>slot && typeof slot.id==="string" && tokenPattern.test(slot.id) && validTime(slot.startsAt)),
@@ -59,6 +65,7 @@ export function callbackRunner(address:string | undefined,token:string,send:type
 
 type Copy = {
   askWhatsApp:string; whatsappAccepted:string; whatsappUnconfirmed:string; whatsappUnavailable:string;
+  whatsappAlreadyRequested:string; whatsappAlternative:string; priceWithheld:string;
   offer:(time:string,changing:boolean)=>string; booked:(time:string,changed:boolean)=>string;
   visitUnavailable:string; visitConflict:string; visitUnconfirmed:string; noConsent:string;
 };
@@ -66,9 +73,12 @@ const supported = ["English","Telugu","Hindi"] as const;
 type SupportedLanguage = typeof supported[number];
 const copy:Record<SupportedLanguage,Copy>={
   English:{
-    askWhatsApp:"May I send the business website link on WhatsApp to the number I just called?",
+    askWhatsApp:"Can I WhatsApp the website link with the details to this number?",
     whatsappAccepted:"WhatsApp has accepted the message. You can check your WhatsApp.",
-    whatsappUnconfirmed:"I couldn’t confirm the WhatsApp request. The team can check it.",
+    whatsappAlreadyRequested:"WhatsApp already accepted the request. I can’t resend it during this call.",
+    whatsappAlternative:"Here’s the website again.",
+    priceWithheld:"I left out the price until it’s confirmed. Our team can check it for you.",
+    whatsappUnconfirmed:"I can’t confirm whether the WhatsApp message went through.",
     whatsappUnavailable:"The WhatsApp link isn’t available from this call.",
     offer:(time,changing)=>changing ? `May I move your site visit to ${time}, India time?` : `May I book your site visit for ${time}, India time?`,
     booked:(time,changed)=>changed ? `Your site visit has been moved to ${time}, India time.` : `Your site visit is booked for ${time}, India time.`,
@@ -78,10 +88,13 @@ const copy:Record<SupportedLanguage,Copy>={
     noConsent:"All right. What else can I help with?",
   },
   Telugu:{
-    askWhatsApp:"నేను ఇప్పుడే కాల్ చేసిన ఈ నంబర్‌కి వాట్సాప్‌లో వెబ్‌సైట్ లింక్ పంపనా అండి?",
+    askWhatsApp:"డీటెయిల్స్‌తో పాటు వెబ్‌సైట్ లింక్ ఈ నంబర్‌కే వాట్సాప్‌లో పంపనా అండి?",
     whatsappAccepted:"లింక్ పంపే రిక్వెస్ట్ వాట్సాప్‌కి వెళ్లింది అండి. మీ మెసేజ్‌లు చూసుకోండి.",
-    whatsappUnconfirmed:"వాట్సాప్ రిక్వెస్ట్ కన్ఫర్మ్ కాలేదండి. టీమ్ చూసి చెప్తుంది.",
-    whatsappUnavailable:"ఈ కాల్ నుంచి వాట్సాప్ లింక్ పంపడం కుదరట్లేదు అండి.",
+    whatsappAlreadyRequested:"రిక్వెస్ట్ వాట్సాప్‌కి వెళ్లిందండి. మళ్లీ పంపడం కుదరట్లేదు.",
+    whatsappAlternative:"లింక్ మళ్లీ చెప్తానండి.",
+    priceWithheld:"ప్రైస్ ఇంకా కన్ఫర్మ్ కాలేదు, అందుకే అది పెట్టలేదు. మా టీమ్ చెక్ చేసి చెప్పగలదు.",
+    whatsappUnconfirmed:"వాట్సాప్ మెసేజ్ వెళ్లిందో లేదో ఇంకా కన్ఫర్మ్ కాలేదండి.",
+    whatsappUnavailable:"ఇప్పుడు వాట్సాప్‌లో పంపడం కుదరట్లేదు అండి.",
     offer:(time,changing)=>changing ? `మీ సైట్ విజిట్‌ని ${time}, ఇండియా టైమ్‌కి మార్చనా అండి?` : `ఇండియా టైమ్ ప్రకారం ${time} సైట్ విజిట్ బుక్ చేయనా అండి?`,
     booked:(time,changed)=>changed ? `మీ సైట్ విజిట్ ${time}, ఇండియా టైమ్‌కి మార్చాను అండి.` : `మీ సైట్ విజిట్ ${time}, ఇండియా టైమ్‌కి బుక్ అయింది అండి.`,
     visitUnavailable:"ఈ కాల్‌లో సైట్ విజిట్ టైమ్ చెప్పడం కుదరట్లేదు అండి. టీమ్ చెక్ చేయగలదు.",
@@ -90,9 +103,12 @@ const copy:Record<SupportedLanguage,Copy>={
     noConsent:"సరేనండి. ఇంకేమైనా చెప్పండి.",
   },
   Hindi:{
-    askWhatsApp:"जिस नंबर पर अभी बात हो रही है, क्या उसी पर वेबसाइट का लिंक WhatsApp कर दूँ?",
+    askWhatsApp:"इसी नंबर पर डिटेल्स के साथ वेबसाइट का लिंक WhatsApp कर दूँ?",
     whatsappAccepted:"लिंक भेजने की रिक्वेस्ट WhatsApp तक पहुँच गई है। अपने मैसेज देख लीजिए।",
-    whatsappUnconfirmed:"WhatsApp की रिक्वेस्ट कन्फर्म नहीं हुई। टीम इसे देख सकती है।",
+    whatsappAlreadyRequested:"WhatsApp ने रिक्वेस्ट ले ली है। इस कॉल में दोबारा नहीं भेज सकती।",
+    whatsappAlternative:"वेबसाइट का पता फिर से बता देती हूँ।",
+    priceWithheld:"दाम अभी पक्के नहीं हैं, इसलिए मैंने उन्हें शामिल नहीं किया। हमारी टीम चेक करके बता सकती है।",
+    whatsappUnconfirmed:"WhatsApp मैसेज गया या नहीं, अभी कन्फर्म नहीं है।",
     whatsappUnavailable:"इस कॉल से WhatsApp लिंक भेजने की सुविधा अभी नहीं है।",
     offer:(time,changing)=>changing ? `क्या आपकी साइट विज़िट ${time}, भारतीय समय पर कर दूँ?` : `क्या ${time}, भारतीय समय पर आपकी साइट विज़िट बुक कर दूँ?`,
     booked:(time,changed)=>changed ? `आपकी साइट विज़िट अब ${time}, भारतीय समय पर है।` : `आपकी साइट विज़िट ${time}, भारतीय समय पर बुक हो गई है।`,
@@ -111,55 +127,152 @@ const visitName="(?:site visit|site viewing|साइट विज़िट|स�
 const changeVisit=new RegExp(`^(?:please )?(?:(?:reschedule|move|change)(?: my| the)? ${visitName}|(?:मेरी )?${visitName}(?: का समय)? बदल (?:दीजिए|दें|दो)|(?:నా )?${visitName}(?: టైమ్)? (?:మార్చండి|మార్చగలరా))(?: please| అండి| जी)?$`,"u");
 const bookVisit=new RegExp(`^(?:please )?(?:(?:book|schedule|arrange)(?: a| my| the)? ${visitName}|(?:can you|i want to|i would like to) book(?: a| my| the)? ${visitName}|(?:मेरी )?${visitName} बुक (?:कीजिए|करें|कर दीजिए)|(?:ఒక )?${visitName} (?:బుక్ చేయండి|బుక్ చేస్తారా))(?: please| అండి| जी)?$`,"u");
 
-function requestedAction(text:string) {
-  // Only direct requests enter the action workflow. This deliberately ignores model output.
-  if (/^(?:please )?(?:(?:can|could|would) you )?(?:whatsapp me|send (?:me )?(?:the |some )?(?:more )?(?:details|information|(?:website )?link) (?:on|over|by|via) whatsapp)(?: please)?$/u.test(text) ||
-      /^(?:(?:నాకు )?వాట్సాప్(?:లో| లో)? (?:వెబ్సైట్ )?(?:లింక్|వివరాలు) (?:పంపండి|పంపగలరా)|(?:मुझे )?(?:व्हाट्सऐप|व्हाट्सएप|वॉट्सऐप|whatsapp) पर (?:वेबसाइट का )?(?:लिंक|डिटेल्स) भेज (?:दीजिए|दें|दो))(?: అండి| जी)?$/u.test(text)) return "whatsapp";
-  if (changeVisit.test(text)) return "change";
-  if (bookVisit.test(text)) return "visit";
+const channel=/^(?:whats?app|వాట్సాప్|వాట్సప్|వాట్సాపు|వాట్సప్పు|వాట్స్అప్|व्हाट्सऐप|व्हाट्सएप|वॉट्सऐप)(?:లో|కి|కు|లోనే|lo|ki|pe)?$/u;
+const material=/^(?:link|website|site|details?|message|info|information|pricing|prices?|plans?|installation|setup|steps|windows|mac|download|features|minutes?|వెబ్సైట్|లింక్|డ[ిీ]ట[ెే]యిల్స్|డీటేల్స్|వివరాలు|మెసేజ్|ప్రైస్|ప్లాన్స్|ధరలు?|ఇన్స్టాలేషన్|విండోస్|మ్యాక్|డౌన్లోడ్|ఫీచర్స్|మినిట్స్|लिंक|वेबसाइट|डिटेल्स|मैसेज|जानकारी|कीमत|प्लान|इंस्टॉलेशन|डाउनलोड)$/u;
+const sendVerb=/^(?:send|share|పంప(?:ు|ండి|ండీ|ిం?చండి|గలవా|గలరా|ు?తారా|ు?తావా|ి?స్తావా|ి?స్తారా)|పెట్టు|పెట్టండి|పెట్టగలరా|పెట్టగలవా|పెట్టవా|పంపించగలరా|పెడతారా|పెడతావా|pamp(?:u|andi|istava|istara|agalara)|pett(?:u|andi|ava)|pedat(?:ara|ava)|भेजिए|भेजें|भेजो|भेज|bhej)$/u;
+const modifier=/^(?:please|pls|the|me|on|via|by|over|some|more|a|all|and|yes|it|నాకు|నా|లో|కి|కు|ఒక్క?సారి|ఒకసారి|అండి|అండీ|సార్|ప్లీజ్|అవును|సరే|పాటు|naaku|naku|lo|ki|andi|okkasari|मुझे|पर|का|जी|दीजिए|दो|दें|pe|par|do|mujhe)$/u;
+const declineMessage=/(?:^| )(?:no|not|never|don t|dont|cancel|stop|వద్దు|వద్దండి|వద్దండీ|పంపకండి|పంపొద్దు|పంపించొద్దు|పెట్టొద్దు|vaddu|oddu|मत|नहीं|nahi)(?= |$)/u;
+
+// ASR often joins "లో" to the channel or switches scripts mid-request. A noisy
+// request can start a clarification, but only a complete, scoped answer can
+// confirm a heard offer. Keep this independent of the model's topic selection.
+function whatsappIntent(text:string,prompted:boolean) {
+  if (text.length>420) return;
+  const normalized=text.replace(/(?:^| )(?:can|could|will|would) you /u," ")
+    .replace(/(?:^| )\d{1,3} *(?:minutes?|mins?|మినిట్స్|నిమిషాలు|मिनट)(?= |$)/gu," minutes")
+    .replace(/(?:^| )(?:whats app|వాట్స్ యాప్|వాట్స్ ఆప్)(?= |$)/gu," whatsapp")
+    .replace(/(?:^| )(?:షేర్|సెండ్|share|send) (?:చేయండి|చేస్తారా|చేస్తావా|cheyy?andi|chestara)(?= |$)/gu," send")
+    .trim();
+  if (/\p{N}/u.test(normalized)) return;
+  const words=normalized.split(" ");
+  const named=words.some(word=>channel.test(word));
+  if (!named && !prompted) return;
+  if (declineMessage.test(text)) return "decline";
+  const item=words.some(word=>material.test(word));
+  const send=words.some(word=>sendVerb.test(word)) || /(?:^| )whatsapp me(?= |$)/u.test(normalized);
+  const scoped=words.every(word=>channel.test(word) || material.test(word) || sendVerb.test(word) || modifier.test(word));
+  if (named && scoped && send) return "request";
+  if (item && scoped) return "clarify";
+  // An apparent first-person "I'll send" may be an ASR substitution. Never
+  // count it as permission, even if the caller is answering a direct question.
+  if (named && item && /(?:^| )(?:పెడతాను|పెడతా|పంపిస్తాను|పంపుతాను)(?= |$)/u.test(text)) return "clarify";
+  // A long utterance can ask for the link in the middle of another
+  // answer. It can only prompt for permission, never authorize delivery.
+  if (named && item && (send || /(?:పెట్ట|పంప|షేర్|సెండ్|కావాలి|పెడత|పంపించ|పెడద|petta|pampa|send|share|भेज)/u.test(text))) {
+    if (/(?:ఇంకో|వేరే|వాళ్ల|ఫ్రెండ్|other number|someone else|colleague|another number|दूसरे)/u.test(text)) return;
+    return "clarify";
+  }
 }
 
-const yes=/^(?:yes(?: please)?|confirm(?: it)?|हाँ(?: जी)?|हां(?: जी)?|अवश्य|అవును(?: అండి)?|సరే(?: అండి)?|సరేనండి)$/u;
+// Only allowlisted fact keys cross the voice gateway. Neither a caller's text
+// nor the model's reply can become message copy or the destination URL.
+function requestedTopics(text:string,context:FollowupContext):ProductTopic[] {
+  const history:ChatTurn[]=[];
+  const recent:ProductTopic[]=[];
+  for (const turn of context.turns?.slice(-20) ?? []) {
+    if (turn.speaker==="Contact") {
+      if (whatsappIntent(followupWords(turn.text),false)) continue;
+      history.push({role:"user",content:turn.text});
+      const topic=productIntent(history);
+      if (topic && topic!=="website" && topic!=="overview") recent.unshift(topic);
+    } else if (turn.speaker==="Agent") {
+      history.push({role:"assistant",content:turn.text,actionReply:turn.actionReply});
+    }
+  }
+  const explicit:ProductTopic[]=[];
+  for (const clause of text.split(/ (?:and|మరియు|और|తో పాటు) /u)) {
+    const topic=productIntent([...history,{role:"user",content:clause}]);
+    if (topic && topic!=="website") explicit.push(topic);
+    else if (/(?:^| )(?:plans?|minutes?|మినిట్స్|मिनट)(?= |$)/u.test(clause)) explicit.push("pricing");
+  }
+  if (explicit.length) return [...new Set(explicit)].slice(0,3);
+  if (/\bonly\b|మాత్రమే|सिर्फ/u.test(text) && /link|website|లింక్|వెబ్సైట్|लिंक|वेबसाइट/u.test(text)) return ["website"];
+  if (context.topic && Object.hasOwn(productTopics,context.topic) && context.topic!=="website") {
+    recent.unshift(context.topic as ProductTopic);
+  }
+  return recent.length ? [...new Set(recent)].slice(0,2) : ["overview"];
+}
+
+const yes=/^(?:yes(?: please)?|confirm(?: it)?|हाँ(?: जी)?|हां(?: जी)?|अवश्य|అవును(?: అండి)?|అవునండి|సరే(?: అండి)?|సరేనండి)$/u;
 const scopedConfirmation={
-  whatsapp:/^(?:(?:yes )?send it|(?:हाँ )?भेज दीजिए|(?:అవును |సరే )?పంపండి)(?: please| जी| అండి)?$/u,
+  whatsapp:/^(?:(?:yes )?send it(?: to (?:this|the same) number)?|(?:हाँ )?(?:इसी नंबर पर )?भेज (?:दीजिए|दो)|(?:(?:అవును|అవునండి|సరే|సరేనండి|ఓకే|ఓకేనండి) (?:అండి )?)?(?:(?:ఈ|అదే|ఇదే) న[ె]?ంబర్ ?క[ిే] )?(?:పంపండి|పంపించండి|పెట్టండి|పంపండీ|పెట్టండీ)|pampandi)(?: please| जी| అండి)?$/u,
   visit:/^(?:(?:yes )?book it|(?:हाँ )?बुक कर दीजिए|(?:అవును |సరే )?(?:ఆ టైమ్ కి )?బుక్ చేయండి)(?: please| जी| అండి)?$/u,
   change:/^(?:(?:yes )?(?:change|reschedule) it|(?:हाँ )?बदल दीजिए|(?:అవును |సరే )?మార్చండి)(?: please| जी| అండి)?$/u,
 };
 const no=/^(?:no(?: thanks| thank you)?|another time|can you offer another time|नहीं(?: जी)?|कोई और(?: समय| टाइम)|వద్దు|వద్దండి|కాదు|ఇంకో టైమ్(?: చెప్పండి)?)$/u;
 const maxOfferAge=60_000;
-type Pending = {kind:"whatsapp";stepId:string;expiry:number} |
+type Pending = {kind:"whatsapp";stepId:string;expiry:number;topics:ProductTopic[]} |
   {kind:"visit"|"change";stepId:string;expiry:number;offers:Offer[]};
 
-export function createCallFollowupDialogue(language:Language,grant:CallFollowupGrant,run:RunCallFollowup) {
+export function createCallFollowupDialogue(language:Language,grant:CallFollowupGrant,run:RunCallFollowup,website?:string) {
   if (!Object.hasOwn(copy,language)) return;
-  const wording=copy[language as SupportedLanguage];
-  const timeFormat=new Intl.DateTimeFormat(
-    {English:"en-IN",Telugu:"te-IN",Hindi:"hi-IN"}[language as SupportedLanguage],
+  const formatter=(locale:SupportedLanguage)=>new Intl.DateTimeFormat(
+    {English:"en-IN",Telugu:"te-IN",Hindi:"hi-IN"}[locale],
     {timeZone:"Asia/Kolkata",weekday:"long",month:"long",day:"numeric",year:"numeric",hour:"numeric",minute:"2-digit"},
   );
+  let wording=copy[language as SupportedLanguage];
+  let timeFormat=formatter(language as SupportedLanguage);
   let pending:Pending|undefined;
-  let whatsappUsed=false;
+  let turn=0;
+  let whatsappStatus:ActionStatus|undefined;
   const request=(action:CallFollowupAction,stepId:string,signal:AbortSignal,slotId?:string)=>
     run({token:grant.token,action,stepId,...(slotId ? {slotId} : {})},signal);
   function ask(prompt:Pending,text:string):ActionReply {
-    return {text,heard:()=>{pending=prompt;}};
+    const offered=turn;
+    return {text,heard:()=>{if (offered===turn) pending=prompt;}};
+  }
+  function whatsappReply(status:ActionStatus,repeat=false):ActionReply {
+    if (status==="accepted" && !repeat) return {text:wording.whatsappAccepted};
+    const reply=status==="accepted" ? wording.whatsappAlreadyRequested :
+      status==="failed" || status==="blocked" || status==="unavailable"
+        ? (repeat && website ? wording.whatsappAlternative : wording.whatsappUnavailable)
+        : wording.whatsappUnconfirmed;
+    return {text:website ? reply+" "+website : reply};
+  }
+  async function submitWhatsApp(offer:Extract<Pending,{kind:"whatsapp"}>,signal:AbortSignal):Promise<ActionReply> {
+    // The caller may interrupt us while a provider is accepting a request. A
+    // timeout isn't proof of rejection, so don't retry it during this call.
+    whatsappStatus="sending";
+    try {
+      const result=await run({token:grant.token,action:"whatsapp.send",stepId:offer.stepId,consent:true,
+        confirmedAt:Date.now(),language,topics:offer.topics},signal);
+      whatsappStatus=result.status;
+      if (whatsappStatus==="accepted" && result.priceWithheld) {
+        return {text:wording.whatsappAccepted+" "+wording.priceWithheld};
+      }
+    } catch {
+      whatsappStatus="unknown";
+    }
+    return whatsappReply(whatsappStatus);
   }
   function nextVisit(offers:Offer[],kind:"visit"|"change"):ActionReply {
     const current=offers[0];
     return current ? ask({kind,offers,stepId:randomUUID(),expiry:Date.now()+maxOfferAge},wording.offer(timeFormat.format(new Date(current.startsAt)),kind==="change")) : {text:wording.visitUnavailable};
   }
-  return (text:string,signal:AbortSignal):ActionReply|Promise<ActionReply>|undefined=>{
+  function handle(text:string,signal:AbortSignal,context:FollowupContext={}):ActionReply|Promise<ActionReply>|undefined {
+    turn++;
+    if (context.language && context.language!==language) {
+      pending=undefined;
+      if (!Object.hasOwn(copy,context.language)) return;
+      language=context.language;
+      wording=copy[language as SupportedLanguage];
+      timeFormat=formatter(language as SupportedLanguage);
+    }
     const words=followupWords(text);
     const preceding=pending;
     pending=undefined;
-    const action=requestedAction(words);
-    if (preceding && (yes.test(words) || scopedConfirmation[preceding.kind].test(words))) {
+    const whatsapp=whatsappIntent(words,preceding?.kind==="whatsapp");
+    if (whatsapp==="decline") return {text:wording.noConsent};
+    if (preceding && (yes.test(words) || scopedConfirmation[preceding.kind].test(words) ||
+      (preceding.kind==="whatsapp" && whatsapp==="request"))) {
       if (preceding.expiry<=Date.now()) return {text:preceding.kind==="whatsapp" ? wording.whatsappUnavailable : wording.visitUnconfirmed};
       signal.throwIfAborted();
       if (preceding.kind==="whatsapp") {
-        whatsappUsed=true;
-        return request("whatsapp.send",preceding.stepId,signal).then(result=>({text:result.status==="accepted" ? wording.whatsappAccepted :
-          result.status==="blocked" || result.status==="unavailable" ? wording.whatsappUnavailable : wording.whatsappUnconfirmed}));
+        if (whatsapp==="request") {
+          const changed=requestedTopics(words,{});
+          if (changed[0]!=="overview") preceding.topics=changed;
+        }
+        return submitWhatsApp(preceding,signal);
       }
       return request(preceding.kind==="change" ? "visit.change.confirm" : "visit.confirm",
         preceding.stepId,signal,preceding.offers[0].id).then(result=>{
@@ -169,19 +282,26 @@ export function createCallFollowupDialogue(language:Language,grant:CallFollowupG
         return {text:result.status==="conflict" ? wording.visitConflict : wording.visitUnconfirmed};
       });
     }
-    if (preceding && !action && no.test(words)) {
+    if (preceding && no.test(words)) {
       if (preceding.kind==="whatsapp") return {text:wording.noConsent};
       return preceding.expiry>Date.now() ? nextVisit(preceding.offers.slice(1),preceding.kind) : {text:wording.visitUnavailable};
     }
-    if (action==="whatsapp") {
-      if (!grant.whatsapp || whatsappUsed) return {text:wording.whatsappUnavailable};
-      return ask({kind:"whatsapp",stepId:randomUUID(),expiry:Date.now()+maxOfferAge},wording.askWhatsApp);
+    if (whatsapp) {
+      if (whatsappStatus) return whatsappReply(whatsappStatus,true);
+      if (!grant.whatsapp) {
+        whatsappStatus="unavailable";
+        return whatsappReply(whatsappStatus);
+      }
+      const topics=requestedTopics(words,context);
+      return ask({kind:"whatsapp",stepId:randomUUID(),expiry:Date.now()+maxOfferAge,topics},wording.askWhatsApp);
     }
+    const action=changeVisit.test(words) ? "change" : bookVisit.test(words) ? "visit" : undefined;
     if (action==="visit" || action==="change") {
       if (!grant.visits) return {text:wording.visitUnavailable};
       return request(action==="change" ? "visit.change.options" : "visit.options",randomUUID(),signal)
         .then(result=>result.status==="options" ? nextVisit(result.slots ?? [],action) : {text:wording.visitUnavailable});
     }
     return undefined;
-  };
+  }
+  return Object.assign(handle,{pending:()=>!!pending && pending.expiry>Date.now(),clear:()=>{turn++; pending=undefined;}});
 }

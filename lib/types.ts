@@ -68,7 +68,7 @@ export interface LiveCall {
   shop?: ShopFacts;
   product?:ProductFacts;
   roomTone?:RoomTone;
-  followup?: {whatsapp:boolean;visits:boolean;expires:number};
+  followup?: {whatsapp:boolean;visits:boolean;expires:number;convoLink?:string};
   carrierCharge?: LiveCarrierCharge;
   carrierChargeProof?: string;
   dispatchAttempt: string;

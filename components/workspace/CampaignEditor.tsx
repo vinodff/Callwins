@@ -1,9 +1,9 @@
 "use client";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Download, Users } from "lucide-react";
 import type { Campaign, ContactInput } from "../../lib/types";
 import { parseRows } from "./csv";
-import { messageOf } from "./http";
+import { api, messageOf } from "./http";
 import { matchesContactSearch, SearchBox } from "./Records";
 import { Button, downloadCsv, type PanelProps } from "./ui";
 import { useCallerIds } from "./Numbers";
@@ -17,7 +17,22 @@ function CallerChoice() {
     {data.callerIds.map(number=><option key={number} value={number}>{number}</option>)}
   </select></label>;
 }
-export function CampaignEditor({ data, mutate, busy, existing, close, saveLive }: PanelProps & {existing: Campaign | null; close:()=>void; saveLive?:(input:Record<string,unknown>)=>Promise<void>}) {
+function CampaignFollowup() {
+  const [website,setWebsite]=useState<string>();
+  useEffect(()=>{
+    let active=true;
+    void api<{connected:boolean;website?:string}>("/api/live/convowins")
+      .then(result=>{if (active) setWebsite(result.connected ? result.website || "" : "");})
+      .catch(()=>{if (active) setWebsite("");});
+    return ()=>{active=false;};
+  },[]);
+  if (website===undefined) return <p role="status">Checking WhatsApp connection…</p>;
+  if (!website) return <p className="bd-form-note">Connect a verified website in Integrations to offer WhatsApp details.</p>;
+  return <label className="bd-live-confirm"><input type="checkbox" name="followupWebsite" value={website}/>Offer approved details and {website} on WhatsApp only after the recipient agrees on the call</label>;
+}
+export function CampaignEditor({ data, mutate, busy, existing, close, saveLive,canFollowUp }: PanelProps & {existing: Campaign | null; close:()=>void; canFollowUp?:boolean; saveLive?:(input:Record<string,unknown>)=>Promise<void>}) {
+  const [agentId,setAgentId]=useState(data.agents[0]?.id);
+  const agent=data.agents.find(item=>item.id===agentId);
   const [raw,setRaw] = useState("");
   const [error,setError] = useState("");
   const [nameCol,setNameCol] = useState(0);
@@ -71,6 +86,7 @@ export function CampaignEditor({ data, mutate, busy, existing, close, saveLive }
       if (!f.get("callerId")) {setError("Select an active caller ID first.");return;}
       try {
         await saveLive({...fields,contacts,agentId:f.get("agent"),skipRecentDays:Number(f.get("skipRecentDays")),callerId:f.get("callerId"),
+          followupWebsite:f.get("followupWebsite") || undefined,
           startAt:f.get("startAt") ? f.get("startAt")+"+05:30" : undefined,
           stopAt:f.get("stopAt") ? f.get("stopAt")+"+05:30" : undefined});
       } catch (error) {setError(messageOf(error));}
@@ -79,7 +95,8 @@ export function CampaignEditor({ data, mutate, busy, existing, close, saveLive }
     if (await mutate({type:"campaign.create",agentId:String(f.get("agent")),contacts,skipRecentDays:Number(f.get("skipRecentDays")),...fields},"Campaign saved.")) close();
   }
   return <form className="bd-form" onSubmit={save}><label>Campaign name<input name="name" defaultValue={existing?.name || ""} maxLength={100} required placeholder="e.g. December enquiries"/></label>
-    {!existing && <><label>Voice agent<select name="agent" required>{data.agents.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
+    {!existing && <><label>Voice agent<select name="agent" required value={agentId} onChange={event=>setAgentId(event.target.value)}>{data.agents.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
+    {saveLive && canFollowUp && agent?.product && ["English","Telugu","Hindi"].includes(agent.language) && <CampaignFollowup key={agent.id}/>}
     <label>Contact source<select value={source} onChange={e=>setSource(e.target.value)}><option value="csv">Upload or paste a CSV</option><option value="saved">Saved contacts</option></select></label>
     {source === "csv" ? <><div className="bd-file"><label>Upload CSV<input type="file" accept=".csv,.tsv,text/csv,text/tab-separated-values" onChange={async e => { const file = e.target.files?.[0]; if (!file) return; if(file.size > 80000){setCsv("");setError("Use a CSV smaller than 80 KB.");return;} try {setCsv(await file.text());} catch {setCsv("");setError("Unable to read this file.");} }}/></label><button type="button" className="bd-textlink" onClick={()=>downloadCsv("callswins-sample.csv",[["name","phone"],["Sample customer","+12025550101"]])}><Download size={14}/>Sample CSV</button></div>
     <label>Or paste contacts<textarea value={raw} onChange={e=>setCsv(e.target.value)} maxLength={80000} rows={3} placeholder={"name,phone\nSample customer,+12025550101"}/></label>

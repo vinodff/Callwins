@@ -102,7 +102,8 @@ export async function processCampaign(row:CampaignRow) {
   const claimed=await saveCampaign(row);
   const current=claimed.data.recipients[index].attempts.at(-1)!;
   try {
-    const call=await submitLiveCall(actor,{id,agentId:agent.id,phone:recipient.phone,name:recipient.name,callerId:data.callerId,confirmed:true},
+    const call=await submitLiveCall(actor,{id,agentId:agent.id,phone:recipient.phone,name:recipient.name,callerId:data.callerId,confirmed:true,
+      ...(data.followupWebsite ? {whatsapp:true,convoWins:true,website:data.followupWebsite} : {})},
       transform=>remoteAdminUpdate(row.owner,state=>{
         if (!state.liveCalls?.some(c=>c.id===id)) {
           verifyAgent(claimed,state);

@@ -11,6 +11,7 @@ import { readCarrierCharge } from "./carrier-charge";
 import { ensureContactAllowsCalls, fixedTestOperator, readRecipients, type WorkspaceChange } from "./recipients";
 import { readCallReview } from "./review";
 import { readAction, signAction, type ActionGrant } from "./action-tokens";
+import { requireConvoWins, bridgeReady } from "./convowins";
 import { whatsAppEnabled } from "./whatsapp";
 
 export type LiveOperator = Profile & {trustedIdentity:boolean};
@@ -47,7 +48,7 @@ export function liveCapabilities(user:LiveOperator, workspace?:Workspace) {
   const numbers = canManageRecipients ? readRecipients(user.id,workspace) : [];
   return {enabled:numbers.length>0,canManageRecipients,numbers,
     ...(canManageRecipients && fixedTestOperator(user.id) ? {fixedRecipient:true} : {}),
-    ...(canManageRecipients && process.env.TAALPOST_CALL_ACTIONS_URL ? {callActions:{whatsapp:whatsAppEnabled(user.id),visits:true}} : {})};
+    ...(canManageRecipients && process.env.TAALPOST_CALL_ACTIONS_URL ? {callActions:{whatsapp:process.env.CALLWINS_DISABLE_WHATSAPP!=="true" && whatsAppEnabled(user.id),visits:true,...(bridgeReady()?{convoWins:true}:{})}} : {})};
 }
 function requireOperator(user:LiveOperator) {
   if (!canManageLiveRecipients(user)) throw new ApiError("Live calling is unavailable for this account.",403);
@@ -122,6 +123,7 @@ export async function submitLiveCall(user:LiveOperator, input:Record<string,unkn
   const name=retry ? undefined : field(input.name,"Contact name",100);
   const agentId=retry ? undefined : field(input.agentId,"Voice agent",100);
   const callerId=retry || input.callerId===undefined ? undefined : phoneNumber(input.callerId);
+  const convoLink=!retry && input.convoWins===true && input.whatsapp===true ? await requireConvoWins(user.id,input.website) : undefined;
   const whatsapp=input.whatsapp===true;
   const visits=input.visits===true;
   const reserved=await update(state=>{
@@ -130,7 +132,7 @@ export async function submitLiveCall(user:LiveOperator, input:Record<string,unkn
     if (existing) {
       if (existing.campaignId!==campaign?.id) throw new ApiError("Manage this call from its campaign.",409);
       if (!retry && (existing.phone!==phone || existing.agentId!==agentId || existing.name!==name || existing.callerId!==callerId ||
-        !!existing.followup?.whatsapp!==whatsapp || !!existing.followup?.visits!==visits)) throw new ApiError("This request ID belongs to a different call.",409);
+        existing.followup?.convoLink!==convoLink || !!existing.followup?.whatsapp!==whatsapp || !!existing.followup?.visits!==visits)) throw new ApiError("This request ID belongs to a different call.",409);
       if (existing.gatewayId || terminal(existing.status)) return false;
       if (existing.followup && existing.followup.expires<=Date.now()) throw new ApiError("The follow-up authorization expired. Check the carrier record before starting a new call.",409);
       validateDestination(state,user.id,existing.phone);
@@ -156,12 +158,14 @@ export async function submitLiveCall(user:LiveOperator, input:Record<string,unkn
     const product=agent.product===undefined ? undefined : readProductFacts(agent.product);
     if (product===null || (product && (shop || property))) throw new ApiError("Check this agent's approved product answers before calling.");
     if (shop===null || (shop && property)) throw new ApiError("Check this agent's approved business details before calling.");
+    if (product && whatsapp && !convoLink) throw new ApiError("Connect ConvoWins and approve this product’s website before enabling WhatsApp.",409);
+    if (whatsapp && process.env.CALLWINS_DISABLE_WHATSAPP==="true") throw new ApiError("WhatsApp follow-ups are paused.",409);
     if ((whatsapp || visits) && (!process.env.TAALPOST_CALL_ACTIONS_URL || !["English","Hindi","Telugu"].includes(agent.language) ||
-       (whatsapp && !whatsAppEnabled(user.id)) || (visits && !property))) throw new ApiError("Set up the selected follow-ups before starting the call.",409);
+       (whatsapp && !convoLink && !whatsAppEnabled(user.id)) || (visits && !property))) throw new ApiError("Set up the selected follow-ups before starting the call.",409);
     jobs.unshift({id,agentId:agent.id,agentName:agent.name,language:agent.language,brief:campaign?.brief ?? agent.brief,name:name!,phone:phone!,callerId,property,shop,
       ...(product ? {product} : {}),...(isRoomTone(agent.roomTone) && agent.roomTone ? {roomTone:agent.roomTone} : {}),
       ...(campaign ? {campaignId:campaign.id,campaignName:campaign.name} : {}),
-      ...((whatsapp || visits) ? {followup:{whatsapp,visits,expires:Date.now()+18*60_000}} : {}),
+      ...((whatsapp || visits) ? {followup:{whatsapp,visits,...(convoLink ? {convoLink}:{}),expires:Date.now()+18*60_000}} : {}),
       createdAt:new Date().toISOString(),status:"submitting",duration:0,transcript:[],dispatchLeaseUntil:Date.now()+20000,dispatchAttempt:attempt});
   });
   const call=findCall(reserved,id);

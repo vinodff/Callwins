@@ -23,6 +23,7 @@ export interface LiveCampaign {
   status:Campaign["status"]|"cancelled";
   data:Pick<Campaign,"name"|"agentId"|"agentName"|"startHour"|"endHour"|"days"|"holidays"|"skipRecentDays"|"retryDelays"> & {
     callerId:string;
+    followupWebsite?:string;
     recipients:CampaignRecipient[];
     duplicates:number;
     maxAttempts:number;

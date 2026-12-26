@@ -5,11 +5,15 @@ import { ApiError, record } from "../../../../lib/domain";
 import { prepareDatabaseFile } from "../../../../lib/database-file";
 import { body, failed, json } from "../../../../lib/http";
 import { localUpdate, localWorkspace } from "../../../../lib/local";
+import { productTopics, readProductFacts } from "../../../../lib/product-facts";
 import { contactHasOptedOut } from "../../../../lib/property";
 import { remoteAdminUpdate, remoteMode } from "../../../../lib/remote";
 import type { LiveCall, Workspace } from "../../../../lib/types";
 import { readAction, signAction, validActionAuthorization, type ActionGrant } from "../../../../lib-live/action-tokens";
 import { listLiveVisitOffers, confirmLiveVisit, type LiveVisitOffer, type LiveVisitResult } from "../../../../lib-live/visit-booking";
+import { convoWins, requestedDetails, whatsAppSelection } from "../../../../lib-live/convowins";
+import { lookupKnowledge } from "../../../../lib-live/knowledge";
+import { knowledgeEnabled } from "../../../../lib-live/knowledge-store";
 import { createWhatsAppDelivery, whatsAppEnabled } from "../../../../lib-live/whatsapp";
 
 export const runtime="nodejs";
@@ -40,9 +44,9 @@ function readGrant(value:unknown) {
 function allowedCall(state:Workspace,grant:ActionGrant):LiveCall {
   const call=state.liveCalls?.find(row=>row.id===grant.call);
   const project=call?.property ? JSON.stringify([call.property.name,call.property.location]) : null;
-  if (!call || state.profile.id!==grant.owner || call.phone!==grant.phone || call.agentId!==grant.agentId ||
+  if (!call || grant.expires<=Date.now() || state.profile.id!==grant.owner || call.phone!==grant.phone || call.agentId!==grant.agentId ||
       grant.project!==project || call.followup?.expires!==grant.expires || call.followup?.visits!==grant.visits ||
-      call.followup?.whatsapp!==grant.whatsapp || ["completed","failed","busy","no-answer"].includes(call.status) || contactHasOptedOut(state,call.phone)) {
+      call.followup?.convoLink!==grant.convoLink || call.followup?.whatsapp!==grant.whatsapp || ["completed","failed","busy","no-answer"].includes(call.status) || contactHasOptedOut(state,call.phone)) {
     throw new ApiError("This call cannot perform that follow-up.",403);
   }
   return call;
@@ -63,7 +67,36 @@ export async function POST(req:NextRequest) {
     const grant=readGrant(data.token);
     const state=await read(grant.owner);
     const call=allowedCall(state,grant);
-    if (data.action==="whatsapp.send" && grant.whatsapp && whatsAppEnabled(grant.owner)) {
+    if (data.action==="whatsapp.send") {
+      const selection=whatsAppSelection(data);
+      if (process.env.CALLWINS_DISABLE_WHATSAPP==="true" || !grant.whatsapp || !selection) return json({status:"blocked"});
+      if (grant.convoLink) {
+        const {language,topics}=selection;
+        const link=grant.convoLink;
+        let priceWithheld=false;
+        if (req.signal.aborted) return json({status:"blocked"});
+        const result=await convoWins(grant.owner,async()=>{
+          const latest=await read(grant.owner);
+          allowedCall(latest,grant);
+          let details="";
+          if (call.product) {
+            const product=readProductFacts(latest.agents.find(agent=>agent.id===call.agentId)?.product);
+            if (!product || product.name!==call.product.name || product.language!==call.product.language)
+              throw new ApiError("The product has changed.",409);
+            // Make the approval snapshot the final asynchronous read before
+            // signing. Cancellation and grant expiry are checked again below.
+            const knowledge=await lookupKnowledge(grant.owner,grant.agentId,product,topics.map(topic=>productTopics[topic]).join(" "));
+            if (!knowledgeEnabled()) knowledge.unavailable=true;
+            ({details,priceWithheld}=requestedDetails(knowledge,topics,language));
+          }
+          if (grant.expires<=Date.now() || !whatsAppSelection(data)) throw new ApiError("Confirmation expired.",403);
+          return {link,call:grant.call,phone:grant.phone,language,consent:true,
+            ...(details ? {action:"sendDetails",details} : {action:"send"})};
+        },req.signal);
+        return json({status:result.status ?? "unavailable",...(priceWithheld ? {priceWithheld:true} : {})});
+      }
+      // A fixed legacy template cannot guarantee a reviewed product price.
+      if (call.product || !whatsAppEnabled(grant.owner)) return json({status:"unavailable"});
       const result=await delivery().deliver({ownerId:grant.owner,callId:grant.call,phone:grant.phone,consent:true},async()=>{
         allowedCall(await read(grant.owner),grant);
         return whatsAppEnabled(grant.owner);

@@ -7,6 +7,8 @@ import { Button, Empty, Heading, InlineLink, Modal, outcomeLabel, type PanelProp
 import { LiveDial, type LiveAccess } from "./LiveCalls";
 import { takeAgentDraft } from "./agentDraft";
 import { ProductAnswers } from "./ProductAnswers";
+import { KnowledgePanel } from "./KnowledgePanel";
+import { HandoffPanel } from "./HandoffPanel";
 import type { ProductFacts } from "../../lib/product-facts";
 import styles from "./PropertyWorkspace.module.css";
 
@@ -96,6 +98,8 @@ export function Agents({ data, mutate, busy,live,onNumbersChange }: PanelProps &
           {agent.property && <div className={styles.agentProject}><span><Building2 size={14} aria-hidden="true"/>{agent.property.name}</span><InlineLink href="/workspace/follow-ups">Open follow-ups</InlineLink></div>}
           {agent.useShopFacts && <div className={styles.agentProject}><span>{data.shop?.name || "Shop facts"}</span><InlineLink href="/workspace/shop">View shop facts</InlineLink></div>}
           {agent.product && <div className={styles.agentProject}><span>{agent.product.name} · {Object.keys(agent.product.answers).length} product answers</span></div>}
+          {agent.product && <KnowledgePanel agent={agent}/>}
+          {live.canManageRecipients && <HandoffPanel agentId={agent.id}/>}
           <div className="bd-card-actions"><Button secondary onClick={() => setTest(agent)}><Phone size={14}/>Practice call</Button><button className="bd-icon" onClick={() => openDraft({...agent})} aria-label={"Edit " + agent.name} title="Edit agent"><Pencil size={16}/></button><button className="bd-icon" onClick={() => setRemove(agent)} aria-label={"Delete " + agent.name} title="Delete agent"><Trash2 size={16}/></button></div>
           {(live.enabled || live.canManageRecipients) && <button className="bd-textlink bd-live-action" onClick={()=>setCarrierRequest({agent})}>Place live test call</button>}
         </div></article>)}</div>}

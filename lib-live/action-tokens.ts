@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 
 export type ActionFlags = { whatsapp:boolean; visits:boolean };
-export type ActionGrant = ActionFlags & {owner:string; call:string; expires:number; phone:string; agentId:string; project:string|null};
+export type ActionGrant = ActionFlags & {convoLink?:string;owner:string; call:string; expires:number; phone:string; agentId:string; project:string|null};
 
 export function actionKey() {
   const token=process.env.TAALPOST_TELEPHONY_TOKEN;

@@ -3,7 +3,11 @@ import { setTimeout as delay } from "node:timers/promises";
 import { upgradeWebSocket, waitUntil } from "@vercel/functions";
 import { remoteAdminUpdate } from "../lib/remote";
 import { hostedResultTarget, saveHostedResult } from "./workspace";
-import { authorizeCampaignDial } from "./campaigns";
+import { authorizeCampaignDial, campaignActor, campaignWorkspace } from "./campaigns";
+import { hostedLookup } from "./voice-knowledge";
+import { handoffEvent, warmTransfer } from "./handoff-carrier";
+import { createHandoffDialogue } from "./handoff-dialogue";
+import { availability, recordCallback } from "./handoff-workspace";
 import { fetchVobizCharge } from "./carrier-charge";
 import { listVobizCallerIds } from "./carrier-numbers";
 import {
@@ -163,8 +167,41 @@ async function syncResult(row:HostedJob,config:Config) {
   }
 }
 
-async function media(id:string,config:Config) {
+function hostedHandoff(job:HostedJob,config:Config) {
+  const input=JSON.parse(job.input) as JobInput & {resultToken?:string};
+  const target=hostedResultTarget(input.resultToken,job.request_key,input.phone,input.agentId);
+  if (!target) return;
+  const from=input.callerId || config.from;
+  const available=async ()=>{
+    const [state]=await Promise.all([campaignWorkspace(target.owner),campaignActor(target.owner)]);
+    const policy=availability(state,target,from,new Date());
+    if (job.handoff || Date.now()-(job.connected ?? 0)>(limitSeconds-45)*1000) return {callbacks:policy.callbacks,number:undefined};
+    return policy;
+  };
+  return createHandoffDialogue({
+    available,
+    async callback(context,when,signal) {
+      await campaignActor(target.owner);
+      await remoteAdminUpdate(target.owner,state=>{
+        signal.throwIfAborted();
+        return recordCallback(state,target,context,when,new Date());
+      });
+    },
+    transfer(number,context,signal) {
+      const attempt=warmTransfer({job,config,from,number,context,signal,limit:limitSeconds,
+        callback:purpose=>callback(config,job.id,purpose),authorized:async()=>(await available()).number===number});
+      waitUntil(attempt.catch(()=>false));
+      return attempt;
+    }
+  });
+}
+
+async function media(id:string,config:Config,resuming=false) {
   const job=await changeJob(id,row=>{
+    if (resuming && row.status==="connected" && row.carrier && row.handoff?.phase==="resuming") {
+      return {handoff:{...row.handoff,phase:"resumed"}};
+    }
+    if (resuming) throw new RequestError(409,"Resume unavailable.");
     if (row.status!=="connected" || !row.carrier || row.media_claimed) throw new RequestError(409,"Stream unavailable.");
     return {media_claimed:true};
   });
@@ -184,8 +221,14 @@ async function media(id:string,config:Config) {
         if (!active(saved)) finalWrite=saved;
       }).catch(()=>console.error("Call transcript update failed."));
     }
-    attachMedia(ws,job,createSpeechProvider(),turn=>{ turns.push(turn);save(false); },
-      ()=>save(true),config.runFollowup,config.enabledLanguages,limitSeconds);
+    const limit=resuming ? Math.max(1,limitSeconds-Math.ceil((Date.now()-job.connected!)/1000)) : limitSeconds;
+    const language=job.handoff?.language;
+    const resume=language==="Telugu" ? "టీమ్‌తో కనెక్ట్ కాలేదండి. నేను లైన్లోనే ఉన్నా. మీకు ఎలా హెల్ప్ చేయను?" :
+      language==="Hindi" ? "टीम से बात नहीं हो पाई। मैं यहीं हूँ, बताइए।" :
+      "I couldn’t connect the team. I’m still here. What would you like to do?";
+    const mediaJob=resuming ? {...job,input:JSON.stringify({...JSON.parse(job.input),language})} : job;
+    attachMedia(ws,mediaJob,createSpeechProvider(),turn=>{ turns.push(turn);save(false); },
+      ()=>save(true),config.runFollowup,config.enabledLanguages,limit,hostedHandoff(job,config),hostedLookup(job),resuming ? resume : undefined);
     ws.once("close",()=>waitUntil(pending.then(async()=>{
       if (finalWrite) await syncResult(finalWrite,config);
     })));
@@ -195,13 +238,15 @@ async function media(id:string,config:Config) {
 async function carrier(request:Request,config:Config,id:string,purpose:string) {
   const cap=new URL(request.url).searchParams.get("cap") ?? "";
   if (!uuid.test(id) || !equal(cap,callbackSignature(config.token,id,purpose))) throw new RequestError(403,"Invalid callback.");
-  if (purpose==="media" && request.method==="GET" && request.headers.get("upgrade")?.toLowerCase()==="websocket") {
-    return media(id,config);
+  if ((purpose==="media" || purpose==="resume") && request.method==="GET" && request.headers.get("upgrade")?.toLowerCase()==="websocket") {
+    return media(id,config,purpose==="resume");
   }
-  if (request.method!=="POST" || !["ring","answer","hangup"].includes(purpose)) throw new RequestError(405,"Invalid callback method.");
+  const transfer=["staff-answer","staff-key","staff-end","staff-room","customer-join","customer-room"].includes(purpose);
+  if (request.method!=="POST" || !transfer && !["ring","answer","hangup"].includes(purpose)) throw new RequestError(405,"Invalid callback method.");
   const data=await payload(request,true);
   const carrier=data.CallUUID;
   if (typeof carrier!=="string" || !uuid.test(carrier)) throw new RequestError(400,"Missing carrier reference.");
+  if (transfer) return xml(await handoffEvent(id,purpose,carrier,data,key=>callback(config,id,key),limitSeconds));
   const job=await changeJob(id,row=>{
     if (row.carrier && row.carrier!==carrier) throw new RequestError(403,"Unexpected call.");
     if (!active(row)) return;
@@ -209,7 +254,8 @@ async function carrier(request:Request,config:Config,id:string,purpose:string) {
     if (purpose==="answer") return {carrier,status:"connected",connected:row.connected ?? Date.now(),summary:""};
     const {status,connectedSeconds}=hangupResult(data,row.connected);
     const duration=connectedSeconds ?? (row.connected ? Math.round((Date.now()-row.connected)/1000) : 0);
-    return {carrier,status,duration,summary:"Carrier reported "+status+"."};
+    return {carrier,status,duration,summary:row.handoff?.phase==="joined" ?
+      "A team member accepted and joined the call." : "Carrier reported "+status+"."};
   });
   if (purpose==="hangup") waitUntil(syncResult(job,config));
   if (purpose!=="answer") return json({received:true});

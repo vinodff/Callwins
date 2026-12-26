@@ -140,8 +140,11 @@ test("product audio keeps room tone outbound, handles a split thanks and hangs u
     callbacks.onTranscript("అ.");
     assert.deepEqual(g.fixture.prompts,[]);
     callbacks.onTranscript("డౌన్లోడ్ ఎలా?");
-    assert.deepEqual(g.fixture.context,{product});
     await waitForFrames(frames.length+3);
+    const context=g.fixture.context;
+    assert.ok(context && "product" in context);
+    assert.deepEqual(context.product,product);
+    assert.equal(context.knowledge?.unavailable,true);
     callbacks.onSpeechStart();
     callbacks.onSpeechEnd?.();
     callbacks.onTranscript("హ్మ్");
@@ -156,8 +159,8 @@ test("product audio keeps room tone outbound, handles a split thanks and hangs u
     callbacks.onSpeechStart();
     callbacks.onSpeechEnd?.();
     callbacks.onTranscript("ఒక్క నిమిషం, ప్రైస్ ఎంత?");
-    assert.equal(g.fixture.prompts.at(-1),"ఒక్క నిమిషం, ప్రైస్ ఎంత?");
     await new Promise(resolve=>setTimeout(resolve,720));
+    assert.match(g.fixture.spoken.at(-1)!,/ధర ఇంకా కన్ఫర్మ్ కాలేదండి/);
     assert.ok(!g.fixture.spoken.some(line=>line.includes("బై")));
     const beforeClosing=frames.length;
     callbacks.onTranscript("ఓకే ఓకే నైస్ థ్యాంక్ యూ అండి.");
@@ -170,7 +173,8 @@ test("product audio keeps room tone outbound, handles a split thanks and hangs u
     assert.ok(!frames.some(f=>f.event==="stop"));
     callbacks.onTranscript("అదేనండి, థ్యాంక్ యూ అండి, థ్యాంక్ యూ చెప్పినందుకు.");
     callbacks.onTranscript("పడుకోండి, పడుకోండి.");
-    assert.equal(g.fixture.prompts.length,3);
+    // The protected price never reaches the model without an approval store.
+    assert.deepEqual(g.fixture.prompts,["డౌన్లోడ్ ఎలా?","విండోస్"]);
     assert.equal(g.fixture.spoken.filter(line=>line.includes("బై")).length,1);
     const ended=once(ws,"close");
     ws.send(JSON.stringify({event:"playedStream",name:bye.name}));
@@ -214,7 +218,7 @@ test("a meaningful interruption gets the AI identity once, stale playback cannot
     recognition.onSpeechStart();
     recognition.onTranscript("ప్రైస్ ఎంత?");
     await waitFor(2);
-    assert.match(g.fixture.spoken[1],/^నేను Sample ఏఐ.*Fixture response/);
+    assert.match(g.fixture.spoken[1],/^నేను Sample ఏఐ.*ధర ఇంకా కన్ఫర్మ్ కాలేదండి/);
     await confirm(1);
     recognition.onTranscript("వెబ్సైట్ ఏంటి?");
     await waitFor(3);

@@ -50,10 +50,10 @@ export function ProductAnswers({value,change,startingLanguage}:{value:ProductFac
       {topicKeys.filter(key=>key!=="overview").map(key=><option key={key} value={key}>{productTopics[key]}{value.answers[key]?.trim() ? " ✓" : ""}</option>)}
     </select></label>
     <label>{productTopics[topic]}<textarea key={topic} rows={4} value={value.answers[topic] ?? ""} maxLength={360} onChange={e=>update(topic,e.target.value)}/></label>
-    <p className="bd-form-note">Switch topics to add more answers. Save the agent to apply all edits. Review any new prices or setup steps here when your website changes.</p>
+    <p className="bd-form-note">Save your edits, then open Knowledge on this agent to review website changes. Approved prices override draft answers and pending prices are withheld on live calls.</p>
     <details>
       <summary>Try a question without calling</summary>
-      <p className="bd-form-note">Preview instant answers in {previewLanguage}. Follow-up questions use this chat. No audio or AI requests are sent.</p>
+      <p className="bd-form-note">Preview instant answers in {previewLanguage}. This chat uses only the draft above. It skips synced sources, approvals, audio and AI requests.</p>
       <div aria-live="polite">
         {history.map((turn,index)=><p className="bd-form-note" key={index}><b>{turn.role==="user" ? "You" : "Agent"}</b> · {turn.content}</p>)}
         {needsModel && <p className="bd-form-note">{previewLanguage!==value.language ? "This preview cannot translate saved answers. Live calls can translate a matching answer." : "No instant match. On a live call the AI will check for a relevant saved answer."}</p>}

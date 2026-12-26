@@ -28,10 +28,11 @@ export const normalizeSpeech=(value:string)=>value.normalize("NFC").toLowerCase(
 // never supplies a name, a spoken sentence or an action for these intents.
 export const conversationTopics={
   agent_name:"the assistant's name, how to address it, or correcting a guessed name",
-  agent_identity:"whether the speaker is human, a bot or AI",
-  call_reason:"who is calling, where from, why this call",
+  agent_identity:"explicitly asks who the speaker is, whether human, a bot or AI",
+  call_reason:"explicitly asks where this call is from or why they were called",
   call_language:"caller asks to use the active language, not product language support",
   line_check:"whether the speaker can hear the caller",
+  listen:"asks whether they can speak to the assistant or wants the floor",
   repeat_reply:"explicitly asks to hear the last agent utterance again",
   correction:"caller says the assistant misunderstood; no new factual question",
   small_talk:"a social greeting or asking how the assistant is doing",
@@ -41,18 +42,43 @@ export type ConversationTopic=keyof typeof conversationTopics;
 
 const aboutName=/(?:నీ|మీ|నువ్వు|మీరు|నీకేం|మీరేం) *(?:పేర|నేమ్)|(?:^| )(?:పేరేంటి|పేరేమిటి|పేరు ఏంటి|పేరు ఏమిటి|పేరు చెప్ప|నేమ్ ఏంటి|నేమేంటి)|మిమ్మల్ని (?:ఎలా|ఏమని) పిల|నిన్ను (?:ఎలా|ఏమని) పిల|(?:nee|ni|mee|mi) *(?:peru|perenti|peremiti|name)\b|\byour (?:first )?name\b|\bwhat (?:should|can|do) i call you\b|\bwho am i (?:speaking|talking) (?:with|to)\b|(?:आपका|तुम्हारा) नाम|नाम क्या है/u;
 const aboutOther=/(?:నా|తన|వాళ్ళ|వాళ్ల|కంపెనీ|యాప్|టూల్|ప్రొడక్ట్|వెబ్సైట్|సైట్|ప్లాన్|బిజినెస్|బ్రాండ్|టీమ్|కోర్సు) *(?:కి |ది |యొక్క )?(?:పేర|నేమ్)|(?:my|his|her|product|app|business|team|company|website|brand|your company s) name|मेरा नाम|कंपनी का नाम/u;
-const reason=/ఎక్కడి (?:నుంచి|నుండి)|ఎందుకు (?:నాకు |మీరు )?(?:కాల్|ఫోన్)|(?:కాల్|ఫోన్) ఎందుకు|ఎందుకు చేశారు|ఏం పనిమీద|enduku (?:call|phone)|why (?:did you call|are you calling)|क्यों कॉल/u;
-const who=/ఎవర[ుూ]|ఎవరండ[ిీ]|ఎవరో చెప్ప|meeru evaru|who (?:is this|are you)|कौन बोल/u;
-const bot=/\b(?:human|are you (?:real|a bot|an? ai))\b|రోబో|మనిషి|ఏఐ ?నా|బాట్|ఇది ఏఐ|इंसान|रोबोट/u;
+const reason=/(?:కాల్|ఫోన్|మీరు|నువ్వు) ఎక్కడి (?:నుంచి|నుండి)|ఎక్కడి (?:నుంచి|నుండి).{0,16}(?:కాల్|ఫోన్)|ఎందుకు (?:నాకు |మీరు )?(?:కాల్|ఫోన్)|(?:కాల్|ఫోన్) ఎందుకు|ఏం పనిమీద|enduku (?:call|phone)|why (?:did you call|are you calling)|क्यों कॉल/u;
+const who=/(?:నువ్వు|మీరు) ?ఎవర[ుూ]|ఎవరండ[ిీ]|ఎవరో చెప్ప|ఎవరు (?:మీరు|నువ్వు|మాట్లాడుతు|కాల్ చేశ)|^ఎవరు$|meeru evaru|\bwho (?:is this|are you|s speaking)(?: please| calling)?$|कौन बोल/u;
+const bot=/\b(?:are you|is this) (?:real\b|(?:an? )?(?:human|bot|ai|robot)\b)|(?:మీరు|నువ్వు|మీరేమైనా) (?:రోబో|మనిష|ఏఐ|బాట్)|(?:రోబో|మనిషి?|ఏఐ|బాట్) ?నా|మనిషా|(?:आप|तुम) (?:कोई )?(?:इंसान|रोबोट|बॉट)/u;
+const notAsking=/అడగలే|అడగట్లే|చెప్పొద్దు|చెప్పకండి|వద్దు|\b(?:don t (?:repeat|tell|say|want)|didn t ask|not asking|stop repeating)\b|मत बताइए/u;
+// "Can I speak to you?" asks for the floor, not the name of the speaker.
+const wantsFloor=/^(?:(?:ఏంటి|ఒక్కసారి|నేను|అండి|కాదు|మరి) )*(?:(?:నీతో|మీతో) (?:నేను )?మాట్లాడ(?:తా\S*|గలనా|ొచ్చా|వచ్చా|చ్చా|ాలా|ాలి)|can i (?:speak|talk) (?:to|with) you|क्या मैं आपसे बात कर सकत[ाी] हूँ)(?: అండి| please)?$/u;
 const social=/^(?:(?:హలో|హాయ్|hello|hi) )?(?:ఎలా ఉన్నారు|ఎలాగున్నారు|ఎలా ఉన్నావ్|ఎలా ఉన్నావు|బాగున్నారా|బాగున్నావా|how are you|how s it going|कैसे हैं)(?: అండి| మీరు| today)?$/u;
 
 export function conversationIntent(input:string):ConversationTopic|undefined {
   const text=normalizeSpeech(input);
-  if (reason.test(text)) return "call_reason";
-  if (aboutName.test(text) && !aboutOther.test(text)) return "agent_name";
-  if (bot.test(text)) return "agent_identity";
-  if (who.test(text)) return "call_reason";
+  if (wantsFloor.test(text)) return "listen";
+  if (!notAsking.test(text)) {
+    if (reason.test(text)) return "call_reason";
+    if ((aboutName.test(text) || /^(?:మీరు|మిమ్మల్ని|నిన్ను) (?:ఎవరని|ఏమని|ఎలా) పిలవాలి/u.test(text)) && !aboutOther.test(text)) return "agent_name";
+    if (bot.test(text) || who.test(text)) return "agent_identity";
+  }
   if (social.test(text)) return "small_talk";
+}
+
+// A topic prediction is not evidence that the caller asked for an introduction.
+// Use the current utterance only. Prior answers often include the assistant's
+// own name and would otherwise satisfy this check on every turn.
+export function groundedConversationTopic(topic:ConversationTopic,input:string):ConversationTopic {
+  if (!["agent_name","agent_identity","call_reason","repeat_reply"].includes(topic)) return topic;
+  const text=normalizeSpeech(input);
+  const direct=conversationIntent(text);
+  if (direct) return direct;
+  if (!text || notAsking.test(text)) return "clarify";
+  if (topic==="agent_name" && !aboutOther.test(text) &&
+      /(?:ఏమని|ఎలా|ఏ పేరుతో) పిల|(?:మీ|నీ) శుభనామం|\b(?:address you|go by|what (?:may|could) i call you|your full name)\b|आपको .{0,24}(?:नाम|बुला)|(?:आप|तुम) का नाम/u.test(text)) return topic;
+  if (topic==="agent_identity" &&
+      /అవతల (?:వ్యక్తి|మనిషి)|(?:ఏఐ|రోబో) (?:కదా|మీరు)|\b(?:am i (?:speaking|talking) to (?:a |an )?(?:person|robot|human|ai)|who s on the line)|(?:आप|तुम) कौन/u.test(text)) return topic;
+  if (topic==="call_reason" &&
+      /కాల్.{0,16}(?:దేనికి|సంగతి|గురించి)|\b(?:purpose of (?:this|your) call|what s this call about|where are you calling from)\b|कॉल क्यों/u.test(text)) return topic;
+  if (topic==="repeat_reply" &&
+      /(?:మళ్లీ|మళ్ళీ|ఇంకోసారి|మరోసారి).{0,18}(?:చెప్ప|చెప్త)|వినిపించలే|\b(?:repeat|say (?:that|it) (?:again|once more)|didn t catch)\b|फिर से (?:बोल|बता)|दोहरा/u.test(text)) return topic;
+  return "clarify";
 }
 
 export function teluguIdentity(product:ProductFacts) {
@@ -83,17 +109,31 @@ export function conversationReply(intent:ConversationTopic,language:Language,pro
   switch (intent) {
     case "agent_name":
       if (!name || !last) return identity;
-      if (language==="Telugu") return last.includes("నా పేరు "+name) ? name+" అండి. "+product.name+" ఏఐ అసిస్టెంట్‌ని." : "నా పేరు "+name+" అండి.";
-      if (language==="Hindi") return "मेरा नाम "+name+" है।";
-      if (language==="English") return "My name’s "+name+".";
+      if (language==="Telugu") return last.includes("నా పేరు "+name) ? name+" అండి." : "నా పేరు "+name+" అండి.";
+      if (language==="Hindi") return last.includes("मेरा नाम "+name) ? name+"।" : "मेरा नाम "+name+" है।";
+      if (language==="English") return last.includes("My name’s "+name) ? name+"." : "My name’s "+name+".";
       return identity;
-    case "agent_identity": return identity;
-    case "call_reason": return introduction(language,product);
-    case "repeat_reply": return last || identity;
+    case "agent_identity":
+      if (last===identity) {
+        if (language==="Telugu") return "నేను ఏఐ అసిస్టెంట్‌ని అండి.";
+        if (language==="Hindi") return "मैं एक एआई असिस्टेंट हूँ।";
+        if (language==="English") return "I’m an AI assistant.";
+      }
+      return identity;
+    case "call_reason": {
+      const intro=introduction(language,product);
+      return intro && identity && last===intro ? intro.slice(identity.length).trim() : intro;
+    }
+    case "repeat_reply": return last || repeatLine(language);
     case "call_language": return languagePreferenceLine(language);
     case "clarify":
-      if (language==="Telugu") return last?.includes("ఇంకోసారి చెప్తారా") ? "మీ మాట కాస్త కట్ అవుతోంది. ఒక్కసారి నెమ్మదిగా చెప్తారా?" : "సారీ అండి, సరిగ్గా అర్థం కాలేదు. ఇంకోసారి చెప్తారా?";
+      if (language==="Telugu") return last?.includes("ఇంకోసారి చెప్తారా") ? "ఏ విషయం గురించో కొంచెం వివరంగా చెప్తారా అండి?" : "సారీ అండి, సరిగ్గా అర్థం కాలేదు. ఇంకోసారి చెప్తారా?";
       return repeatLine(language);
+    case "listen":
+      if (language==="Telugu") return "ఆ, చెప్పండి. వింటున్నా.";
+      if (language==="Hindi") return "हाँ जी, बताइए।";
+      if (language==="English") return "Of course, I’m listening.";
+      break;
     case "line_check":
       if (language==="Telugu") return "ఆ, మీ మాట వినిపిస్తోందండి. మీకు వినిపిస్తోందా?";
       if (language==="Hindi") return "जी, आपकी आवाज़ आ रही है। आपको मेरी आवाज़ आ रही है?";

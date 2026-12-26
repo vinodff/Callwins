@@ -30,6 +30,16 @@ function fixture() {
   state.agents[0].id=agentId;
   return state;
 }
+
+test("campaign WhatsApp is opt-in, product scoped, and limited to a verified HTTPS website",()=>{
+  const state=fixture();
+  assert.equal(prepareCampaign(owner,state,input).followupWebsite,undefined);
+  const draft={...input,followupWebsite:"https://demo.example.test/"};
+  assert.throws(()=>prepareCampaign(owner,state,draft),/product agent/);
+  state.agents[0].product={name:"Practice",language:"Hindi",answers:{overview:"Interview practice."}};
+  assert.throws(()=>prepareCampaign(owner,state,{...draft,followupWebsite:"http://example.test"}),/HTTPS/);
+  assert.equal(prepareCampaign(owner,state,draft).followupWebsite,draft.followupWebsite);
+});
 test("draft checks approved recipients, deduplication, do-not-call, channel count and maximum attempts",()=>{
   const state=fixture();
   state.contacts.push({name:"Third",phone:c,dnd:true,createdAt:new Date().toISOString(),id:randomUUID()});

@@ -6,6 +6,7 @@ import { remoteAdminRequest, remoteMode, remoteOwnerEmail } from "../lib/remote"
 import { listCarrierCallerIds } from "../lib/telephony-gateway";
 import type { Campaign, LiveCall, Workspace } from "../lib/types";
 import { readRecipients } from "./recipients";
+import { requireConvoWins } from "./convowins";
 import { canManageLiveRecipients, gatewayUrl, readVerifiedCarrierCharge, type LiveOperator } from "./workspace";
 
 export interface CampaignRow extends LiveCampaign {
@@ -121,6 +122,9 @@ export function prepareCampaign(owner:string,state:Workspace,input:Record<string
   if (!agent) throw new ApiError("Choose a voice agent.",404);
   if (!Array.isArray(input.contacts) || !input.contacts.length || input.contacts.length>2000) throw new ApiError("Import 1 to 2,000 contacts.");
   const callerId=phoneNumber(input.callerId);
+  const followupWebsite=input.followupWebsite===undefined ? undefined : field(input.followupWebsite,"Follow-up website",2048);
+  if (followupWebsite && (!agent.product || !["English","Telugu","Hindi"].includes(agent.language) || !/^https:\/\/[^\s]+$/iu.test(followupWebsite)))
+    throw new ApiError("Choose a supported product agent and a connected HTTPS website for WhatsApp.");
   const skipRecentDays=Number(input.skipRecentDays ?? 0);
   if (!Number.isInteger(skipRecentDays) || skipRecentDays<0 || skipRecentDays>365) throw new ApiError("Choose 0 to 365 days for recent calls.");
   const schedule:Pick<Campaign,"startHour"|"endHour"|"days"|"holidays"|"retryDelays"|"channels"|"pending"|"completed"|"status">=
@@ -149,6 +153,7 @@ export function prepareCampaign(owner:string,state:Workspace,input:Record<string
   const {startHour,endHour,days,holidays,retryDelays}=schedule;
   const maxAttempts=count*(1+(retryDelays?.length ?? 0));
   const data={name,agentId:agent.id,agentName:agent.name,agentVersion:agentVersion(state,agent.id),callerId,recipients,
+    ...(followupWebsite ? {followupWebsite} : {}),
     startHour,endHour,days,holidays,retryDelays,skipRecentDays,startAt,stopAt,maxAttempts,duplicates:input.contacts.length-recipients.length};
   if (stopAt!==undefined && nextCallingTime(data,now)>=stopAt) throw new ApiError("There are no calling hours between the selected dates.");
   return data;
@@ -178,6 +183,7 @@ export async function manageCampaign(actor:LiveOperator,state:Workspace,input:Re
   if (!campaignsEnabled(actor)) throw new ApiError("Live campaigns are unavailable for this account.",403);
   if (input.action==="create") {
     const data=prepareCampaign(actor.id,state,input);
+    if (data.followupWebsite) await requireConvoWins(actor.id,data.followupWebsite);
     const saved=await rows(await remoteAdminRequest(table,"POST",{owner:actor.id,data},true));
     return campaignView(saved[0],new Map());
   }
@@ -186,6 +192,7 @@ export async function manageCampaign(actor:LiveOperator,state:Workspace,input:Re
   if (input.action==="start" && (row.status==="draft" || row.status==="paused")) {
     if (input.confirmed!==true || input.maxAttempts!==row.data.maxAttempts) throw new ApiError("Confirm the recipients and maximum attempts before starting.");
     verifyAgent(row,state);
+    if (row.data.followupWebsite) await requireConvoWins(actor.id,row.data.followupWebsite);
     const lines=await listCarrierCallerIds();
     if (!lines.callerIds.includes(row.data.callerId)) throw new ApiError("The selected caller ID is unavailable.",409);
     row.data.confirmedAt=Date.now();

@@ -10,6 +10,7 @@ import { listVobizCallerIds } from "./carrier-numbers";
 import { readCallReview } from "./review";
 import type { LiveCallReview, LiveCarrierCharge } from "../lib/types";
 import { createSpeechProvider, type SpeechProvider } from "./speech";
+import { unavailableLookup } from "./voice-turn";
 import {
   attachMedia, callbackSignature, callWasRefused, configFromEnv, dispatchCall, equal, hangupResult,
   openStatuses, parseJob, record, RequestError, streamXml, uuid, callLimit,
@@ -252,12 +253,13 @@ export function createGateway(config: Config, speech: SpeechProvider, carrierFet
     const job = route.job;
     websocket.handleUpgrade(req,socket,head,ws => {
       sockets.set(job.id,ws);
+      const product=(JSON.parse(job.input) as JobInput).product;
       attachMedia(ws,job,speech,turn=>addTurn(job.id,turn),() => {
         if (!active(getJob(job.id)!)) return;
         // Media failure terminates the XML stream before the carrier confirms it released the line.
         db.prepare("INSERT OR REPLACE INTO disconnecting(job_id,deadline) VALUES(?,?)").run(job.id,Date.now()+(callLimit+60)*1000);
         finish(job.id,"failed","The audio or speech service failed.");
-      },config.runFollowup,config.enabledLanguages);
+      },config.runFollowup,config.enabledLanguages,undefined,undefined,product ? unavailableLookup(product) : undefined);
       ws.once("close",() => {sockets.delete(job.id);});
     });
   });

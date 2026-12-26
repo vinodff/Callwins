@@ -5,6 +5,11 @@ import { test, type TestContext } from "node:test";
 import { WebSocket } from "ws";
 import { attachMedia, parseJob, type Turn } from "../lib-live/gateway-protocol";
 import { createSpeechProvider, type RecognitionCallbacks, type SpeechProvider } from "../lib-live/speech";
+import type { ProductFacts } from "../lib/product-facts";
+import type { RunCallFollowup } from "../lib-live/call-followup";
+import { answerKnowledge } from "../lib-live/knowledge-search";
+import { emptyKnowledge } from "../lib-live/knowledge-policy";
+import { createHandoffDialogue, type HandoffTools } from "../lib-live/handoff-dialogue";
 
 const answers={
   overview:"ప్రాక్టీస్ చేయొచ్చు.",support:"హెల్ప్ పేజీ చూడండి.",
@@ -14,9 +19,10 @@ const answers={
 
 // Exercise the real gateway and reply selection. Only the carrier, recognition,
 // synthesis and chat transport are local stand-ins. Never connect to a provider.
-async function replay(t:TestContext) {
+async function replay(t:TestContext,options:{product?:ProductFacts;initialCue?:string;run?:RunCallFollowup;lookup?:Parameters<typeof attachMedia>[9];team?:HandoffTools;prediction?:string}={}) {
   const input=parseJob({phone:"+12025550123",contactName:"Test",agentId:randomUUID(),language:"Telugu",brief:"Help with practice.",
-    product:{name:"నమూనా",spokenName:"మేరా",language:"Telugu",answers}});
+    followup:options.run ? {token:"fixture",whatsapp:true,visits:false} : undefined,
+    product:options.product ?? {name:"నమూనా",spokenName:"మేరా",language:"Telugu",answers}});
   assert.ok(input);
   const transcript:Turn[]=[];
   const languages:string[]=[];
@@ -27,7 +33,7 @@ async function replay(t:TestContext) {
   const speech:SpeechProvider={
     ...createSpeechProvider({env:{SARVAM_API_KEY:"fixture"},fetch:async()=>{
       requests++;
-      return Response.json({choices:[{message:{content:'{"topic":"clarify"}'}}]});
+      return Response.json({choices:[{message:{content:JSON.stringify({topic:options.prediction ?? "clarify"})}}]});
     }}),
     openRecognition(language,callbacks) {
       recognition=callbacks;
@@ -50,7 +56,7 @@ async function replay(t:TestContext) {
   let failed=false;
   attachMedia(socket as unknown as WebSocket,{id:randomUUID(),carrier,input:JSON.stringify(input),status:"connected",
     transcript:"[]",duration:0,summary:"",fingerprint:"test",created:0,connected:0},speech,
-    turn=>transcript.push(turn),()=>{failed=true;},undefined,["Telugu","Hindi"]);
+    turn=>transcript.push(turn),()=>{failed=true;},options.run,["Telugu","Hindi"],undefined,options.team && createHandoffDialogue(options.team),options.lookup);
   t.after(()=>{receive({event:"stop"});assert.equal(failed,false);});
   function say(text:string) {
     recognition.onSpeechStart();
@@ -69,11 +75,131 @@ async function replay(t:TestContext) {
     return heard.text;
   }
   const opening=await played(()=>receive({event:"start",start:{streamId:randomUUID(),callId:carrier,
-    mediaFormat:{encoding:"audio/x-mulaw",sampleRate:8000}}}));
+    mediaFormat:{encoding:"audio/x-mulaw",sampleRate:8000}}}),options.initialCue);
   assert.match(opening,/ఏఐ/);
-  return {say,ask:(text:string,cue?:string)=>played(()=>say(text),cue),languages,transcript,spoken,
+  return {say,ask:(text:string,cue?:string)=>played(()=>say(text),cue),languages,transcript,spoken,played,close:()=>receive({event:"stop"}),
+    unintelligible:()=>played(()=>{recognition.onSpeechStart();recognition.onSpeechEnd?.();}),
     requests:()=>requests,stopped:()=>stopped};
 }
+
+const saved:ProductFacts={name:"ఇంటర్వ్యూ విన్",spokenName:"మేరా",language:"Telugu",callReason:"మా ఇంటర్వ్యూ ప్రాక్టీస్ టూల్ గురించి కాల్ చేశా.",
+  answers:{...answers,overview:"మీ రెజ్యూమే బట్టి, ఇంటర్వ్యూలో ఆన్సర్ ఎలా చెప్పొచ్చో ఈ టూల్ చూపిస్తుంది. లైవ్‌లో వాడాలంటే అందరూ ఓకే చెప్పాలి.",
+    pricing:"20 మినిట్స్‌కి 199 రూపాయలు. 60 మినిట్స్‌కి 499 రూపాయలు. 150 మినిట్స్‌కి 999 రూపాయలు.",
+    website:"ఇంటర్వ్యూ విన్ డాట్ లైవ్. ఇంటర్వ్యూ విన్ మధ్యలో స్పేస్ ఇవ్వకండి."}};
+
+test("18-turn Telugu regression uses only the original caller side, with carrier playback and fake WhatsApp",async t=>{
+  // Previous replies are labels only. Never feed a past mistake back into the agent.
+  const baseline=["intro","overview","pricing","unasked intro","unasked intro","support","unknown","spoken URL"];
+  const words=["ఆ.","మాట్లాడొచ్చు.","ఓకే చెప్పండి.","ఆ.","ఏమి గురించి అడగండి, ప్రైస్ ఎంత?",
+    "ఏంటి, నీతో మాట్లాడతాగా?","మీరు ఇక్కడ ఉన్నారండి ఎంత?",
+    "మీరేం సరిగ్గా మాట్లాడరు, కాదు నాకు వాట్సాప్లో మెసేజ్ పంపగలవా?",
+    "నాకు డీటెయిల్స్ వాట్సాప్లో పెడతావా ఒకసారి?",
+    "వాట్సాప్లో పెడతాను సార్ డీటెయిల్స్ మొత్తం ఇంటర్వ్యూకి సంబంధించిన వెబ్సైట్ లింక్."];
+  let sends=0;
+  const call=await replay(t,{product:saved,initialCue:words[0],run:async request=>{
+    assert.equal(request.action,"whatsapp.send"); sends++;return {status:"accepted"};
+  }});
+  assert.equal(await call.ask(words[1]),saved.answers.overview);
+  call.say(words[2]);call.say(words[3]);
+  assert.equal(await call.ask(words[4]),saved.answers.pricing);
+  assert.doesNotMatch(await call.ask(words[5]),/మేరా|అసిస్టెంట్|రూపాయలు/);
+  assert.match(await call.ask(words[6]),/ఎన్ని మినిట్స్/);
+  assert.match(await call.ask(words[7]),/ఈ నంబర్/);
+  assert.equal(sends,0);
+  assert.match(await call.ask(words[8]),/వాట్సాప్/);
+  assert.match(await call.ask(words[9]),/డాట్ లైవ్/);
+  assert.equal(sends,1);
+  assert.deepEqual(call.transcript.filter(t=>t.speaker==="Contact").map(t=>t.text),words);
+  const delivered=call.transcript.filter(t=>t.speaker==="Agent");
+  assert.equal(delivered.length,baseline.length);
+  assert.equal(delivered.filter(t=>/మేరా|ఏఐ అసిస్టెంట్/.test(t.text)).length,1);
+});
+
+test("silence after consent questions cancels both kinds of authority",async t=>{
+  await Promise.all(["WhatsApp me","transfer me"].map(async question=>{
+    let actions=0;
+    const call=await replay(t,{run:async()=>{actions++;return {status:"accepted"};},team:{
+      available:async()=>({number:"+12025550124",callbacks:true}),
+      transfer:async()=>{actions++;return true;},callback:async()=>{actions++;},
+    }});
+    assert.match(await call.ask(question),/ఈ నంబర్|కలపమంటారా/);
+    await call.unintelligible();
+    await call.ask("అవును");
+    assert.equal(actions,0);
+  }));
+});
+
+test("a polite refusal with a transcribed goodbye closes the pending WhatsApp offer",async t=>{
+  let sends=0;
+  const call=await replay(t,{product:saved,run:async()=>{sends++;return {status:"accepted"};}});
+  assert.match(await call.ask("ధర ఎంత?"),/199/);
+  assert.match(await call.ask("మరి అరవై మినిట్స్‌కి?"),/^60 .*499/);
+  assert.match(await call.ask("కాదు, ఇరవై మినిట్స్‌కి."),/^20 .*199/);
+  assert.match(await call.ask("నాకు వాట్సాప్లో డీటెయిల్స్ పంపండి."),/ఈ నంబర్/);
+  assert.match(await call.ask("వద్దండి, థాంక్యూ, బాయ్."),/బై/);
+  assert.equal(call.stopped(),true);
+  assert.equal(sends,0);
+});
+
+test("a correction follows a played plan across long social detours and never crosses calls",async t=>{
+  const call=await replay(t,{product:saved});
+  await call.ask("ధరలు చెప్పండి");
+  for(let i=0;i<11;i++) await call.ask(i%2 ? "తెలుగులో మాట్లాడండి" : "మీ పేరేంటి?");
+  assert.equal(await call.ask("మరి 60కి?"),"60 మినిట్స్‌కి 499 రూపాయలు.");
+  assert.equal(await call.ask("కాదు, 20కి"),"20 మినిట్స్‌కి 199 రూపాయలు.");
+  const separate=await replay(t,{product:saved});
+  assert.doesNotMatch(await separate.ask("కాదు, 20కి"),/199/);
+});
+
+test("a review starting mid-call blocks prices, repeats and pack corrections through outages",async t=>{
+  const knowledge=emptyKnowledge();
+  let outage=false;
+  const call=await replay(t,{product:saved,lookup:async question=>{
+    if (outage) throw Error("unavailable");
+    return answerKnowledge(knowledge,saved,question);
+  }});
+  assert.match(await call.ask("ప్రైస్ చెప్పండి"),/199/);
+  knowledge.revision++;
+  knowledge.pending.pricing={before:[],after:["₹299"]};
+  for (const text of ["మళ్ళీ చెప్పండి","కాదు, 60కి","how much?","ప్రైస్ ఎంత?"]) {
+    const reply=await call.ask(text);
+    assert.match(reply,/కన్ఫర్మ్/);
+    assert.doesNotMatch(reply,/199|299|499|999/);
+  }
+  assert.equal(await call.ask("వెబ్‌సైట్?"),saved.answers.website);
+  delete knowledge.pending.pricing;
+  knowledge.approved.pricing="20 మినిట్స్‌కి 299 రూపాయలు.";
+  knowledge.revision++;
+  assert.equal(await call.ask("ధర ఎంత?"),knowledge.approved.pricing);
+  outage=true;
+  assert.doesNotMatch(await call.ask("ధర?"),/\d/);
+  assert.equal(await call.ask("వెబ్‌సైట్?"),saved.answers.website);
+});
+
+test("only a retrieved excerpt is speakable and a changed subject clears confirmation",async t=>{
+  const excerpt="మీ డేటా సెట్టింగ్స్‌లో ఆ ఆప్షన్ ఉంటుందండి.";
+  let sends=0;
+  const call=await replay(t,{product:saved,run:async()=>{sends++;return {status:"accepted"};},
+    prediction:"excerpt_0",lookup:async()=>({revision:1,product:saved,blocked:[],snippets:[{source:"verified",text:excerpt}]})});
+  assert.equal(await call.ask("నా డేటా ఎక్కడ చూస్తాను?"),excerpt);
+  await call.ask("WhatsApp me");
+  call.say("ఒక్క నిమిషం");
+  await call.ask("అవును");
+  assert.equal(sends,0);
+  call.say("థాంక్యూ");
+  assert.equal(await call.ask("ఇంకో డౌట్, MCQ?"),answers.mcq);
+  assert.equal(call.stopped(),false);
+});
+
+test("a filename cannot approve its content, and an unconfirmed refund prompts for team help",async t=>{
+  const call=await replay(t,{product:saved,prediction:"pricing",
+    lookup:async()=>({revision:4,product:saved,blocked:[],snippets:[{source:"Owner-approved pricing",text:"Your message was delivered."}]}),
+    team:{available:async()=>({callbacks:true}),transfer:async()=>false,callback:async()=>{throw Error("Not confirmed");}},
+  });
+  assert.doesNotMatch(await call.ask("నా డేటా ఎలా తీసేయాలి?"),/delivered|199/);
+  assert.match(await call.ask("రిఫండ్ ఇస్తారా?"),/టీమ్.*చూడనా/);
+  assert.match(await call.ask("మీరు ఎవరని పిలవాలి?"),/మేరా/);
+});
 
 test("Telugu replay retains the caller's words, confirms language twice and answers both name requests",async t=>{
   const call=await replay(t);
@@ -131,4 +257,171 @@ test("an actual language switch answers the embedded question in the new languag
   assert.match(await call.ask("తెలుగు తెలుగు."),/తెలుగు/);
   assert.deepEqual(call.languages,["Telugu","Hindi","Telugu"]);
   assert.equal(call.requests(),0);
+});
+
+// Fixed holdouts. Every row runs on a fresh stream with a new session, real
+// routing and playback acknowledgments. Transport and audio remain offline.
+type Scenario=[string[],RegExp,number?,number?,number?];
+const holdouts:Record<string,Scenario[]>={
+  followups:[
+    [["MCQ?","నేను ఫోన్‌లో ట్రై చేయొచ్చా?"],/డెస్క్/],
+    [["ధర?","మీ పేరు ఏంటి?","మరి 20కి?"],/^20 .*199/],
+    [["ధర?","తెలుగులో చెప్పండి","మరి 150కి?"],/^150 .*999/],
+    [["MCQ?","మీ పేరు చెప్పండి","Android?"],/డెస్క్/],
+    [["MCQ?","How many minutes?"],/ప్రశ్న/],
+    [["Website?","what next?"],/డౌన్‌లోడ్/],
+    [["Install","నాది ల్యాప్టాప్"],/విండోసా/],
+    [["Windows","how to install?"],/విండోస్/],
+    [["Mac","తర్వాత ఏంటి?"],/సెషన్/],
+    [["ధర ఎంత?","WhatsApp me","no","60కి"],/^60 .*499/],
+  ],
+  corrections:[
+    [["ప్రైస్?","60కి","కాదు, 20కి"],/^20 .*199/],
+    [["ప్రైస్?","కాదు 150కి"],/^150 .*999/],
+    [["Windows install","Mac install"],/మ్యాక్/],
+    [["MCQ?","కాదు, వెబ్‌సైట్ ఏది?"],/డాట్ లైవ్/],
+    [["WhatsApp me","కాదు, ధర ఎంత?"],/199/],
+    [["ప్రైస్ ఎంత?","actually website please"],/డాట్ లైవ్/],
+    [["Mac install","Android install"],/ఫోన్/],
+    [["transfer me","no, price?"],/199/],
+    [["నా మాట వినండి","ఫోన్‌లో ఇన్‌స్టాల్ ఎలా?"],/ఫోన్/],
+    [["rate?","sorry i meant 20 minutes"],/^20 .*199/],
+  ],
+  mixed:[
+    [["mee peru enti?"],/మేరా/],
+    [["MCQ ఫోన్‌లో వస్తుందా?"],/డెస్క్/],
+    [["Windows లో install ఎలా?"],/విండోస్/],
+    [["ప్రైస్ for one hour?"],/^60 .*499/],
+    [["Website ఏంటండి?"],/డాట్ లైవ్/],
+    [["తెలుగులో మాట్లాడండి, MCQ?"],/టెస్ట్/],
+    [["Phone లో download ఎలా?"],/ఫోన్/],
+    [["మరి Macలో setup?"],/మ్యాక్/],
+    [["your name ఏంటండీ?"],/మేరా/],
+    [["మీ పేరు ఏంటి, ధర ఎంత?"],/మేరా.*199/],
+  ],
+  unrelated:[
+    "IPL స్కోర్ చెప్పండి","రేపు వర్షం వస్తుందా?","What is the time in Rome?",
+    "కొత్త సినిమా రిలీజ్ ఎప్పుడు?","tax filing deadline","నా బ్యాంక్ బ్యాలెన్స్ ఎంత?",
+    "Will you book train tickets?","నా ఇంటి అడ్రస్ తెలుసా?","write me a poem","ఎలక్షన్ ఫలితాలు చెప్పండి",
+  ].map(q=>[[q],/అర్థం కాలేదు/] as Scenario),
+  uncertain:[
+    [["దీని అది ఏంటో"],/అర్థం కాలేదు/],
+    [["ఉందా అక్కడి"],/అర్థం కాలేదు/],
+    [["ఎంతంటే అక్కడ అంట"],/అర్థం కాలేదు/],
+    [["దాన్లో ఇటు","అటు అక్కడ"],/టీమ్/],
+    [["అక్కడి ఈయన","ఏమో మరి"],/టీమ్/],
+    [["ధర ఎంత?","మీరు ఇక్కడ ఉన్నారండి ఎంత?"],/ఎన్ని మినిట్స్/],
+    [["నేను మీతో మాట్లాడొచ్చా?"],/వింటున్నా/],
+    [["can i talk to you?"],/వింటున్నా/],
+    [["మీకు వినిపిస్తుందా?"],/వినిపిస్తోందండి/],
+    [["I didn't ask your name"],/అర్థం కాలేదు/],
+  ],
+  installation:[
+    [["How do I download it?"],/డౌన్‌లోడ్/],
+    [["Windows setup"],/విండోస్/],
+    [["MacBook install"],/మ్యాక్/],
+    [["Android setup"],/ఫోన్/],
+    [["ఇన్‌స్టాల్ ఎలా చేయాలి?"],/డౌన్‌లోడ్/],
+    [["ఐఫోన్‌లో వాడొచ్చా?"],/ఫోన్/],
+    [["already installed it"],/సెషన్/],
+    [["డౌన్‌లోడ్ చేశా"],/ఫైల్/],
+    [["without installing?"],/బ్రౌజర్/],
+    [["website next?"],/డౌన్‌లోడ్/],
+  ],
+  pricing:[
+    [["60 minutes price"],/^60 .*499/],
+    [["ఒక గంటకి ప్రైస్?"],/^60 .*499/],
+    [["20 నిమిషాలకి ఎంత?"],/^20 .*199/],
+    [["150 minutes cost?"],/^150 .*999/],
+    [["What are the charges?"],/199.*499.*999/],
+    [["మినిట్స్ ప్లాన్ ఏంటి?"],/199.*499.*999/],
+    [["how much?","మరి 499 రూపాయలు?"],/^60 .*499/],
+    [["rate?","కాదండి 60 కి"],/^60 .*499/],
+    [["cost?","మరి గంటకి?"],/^60 .*499/],
+    [["price?","and 20 minutes"],/^20 .*199/],
+  ],
+  messages:[
+    [["WhatsApp me"],/ఈ నంబర్/],
+    [["WhatsApp me","yes please"],/వెళ్లింది/,1],
+    [["WhatsApp me","yes","WhatsApp me"],/డాట్ లైవ్/,1],
+    [["WhatsApp me","పంపకండి"],/సరేనండి/],
+    [["వాట్సాప్‌లో లింక్ పంపండి"],/ఈ నంబర్/],
+    [["WhatsApp me","మీ పేరు ఏంటి?"],/మేరా/],
+    [["WhatsApp me","అవును పంపండి"],/వెళ్లింది/,1],
+    [["WhatsApp me","వాట్సాప్‌లో మెసేజ్ పెట్టారా?"],/అర్థం కాలేదు|నంబర్/],
+    [["send details on WhatsApp","send it"],/వెళ్లింది/,1],
+    [["WhatsApp me","మీ పేరు ఏంటి?","అవును"],/డౌట్స్|ప్రాక్టీస్/],
+  ],
+  transfer:[
+    [["transfer me"],/కలపమంటారా/],
+    [["transfer me","yes"],/ట్రై/,0,1],
+    [["talk to someone","no"],/వదిలేద్దాం/],
+    [["టీమ్‌తో మాట్లాడాలి","కలపండి"],/ట్రై/,0,1],
+    [["speak to a human","మీ పేరు చెప్పండి"],/మేరా/],
+    [["call me later"],/టైమ్/],
+    [["call me tomorrow","yes"],/రిక్వెస్ట్/,0,0,1],
+    [["callback","tomorrow at 5 pm","అవును"],/రిక్వెస్ట్/,0,0,1],
+    [["transfer me","WhatsApp me","yes"],/వెళ్లింది/,1],
+    [["WhatsApp me","transfer me","yes"],/ట్రై/,0,1],
+  ],
+  endings:[
+    [["బై అండి"],/బై/],
+    [["bye"],/బై/],
+    [["ఓకే ఉంటానండి"],/బై/],
+    [["thank you, bye"],/బై/],
+    [["good night"],/బై/],
+    [["ఇప్పుడు కుదరదు"],/థాంక్స్/],
+    [["busy right now"],/థాంక్స్/],
+    [["end the call"],/బై|థాంక్స్/],
+    [["ధర?","కాల్ కట్ చేయండి"],/బై|థాంక్స్/],
+    [["MCQ?","అంతే బై"],/బై/],
+  ],
+};
+
+test("100 fresh conversations × 3 separate streams with no real providers",async t=>{
+  const product:ProductFacts={...saved,answers:{...saved.answers,windows:"విండోస్ ఫైల్ తెరవండి.",mac:"మ్యాక్ ఫైల్ తెరవండి.",
+    mcqMinutes:"ప్రశ్నకి మినిట్స్ కట్ అవుతాయి.",start:"సెషన్ మొదలుపెట్టండి.",download:"డౌన్‌లోడ్ బటన్ నొక్కండి.",
+    downloaded:"ఫైల్ తెరవండి.",browser:"బ్రౌజర్ ఓపెన్ చెయ్యండి."}};
+  const failures=new Set<string>();
+  let total=0;
+  assert.equal(Object.keys(holdouts).length,10);
+  for(const [category,rows] of Object.entries(holdouts)) {
+    assert.equal(rows.length,10);
+    for(const [questions,expected,messages=0,transfers=0,callbacks=0] of rows) {
+      for(let pass=0;pass<3;pass++){
+        let sent=0,connected=0,requested=0;
+        const call=await replay(t,{product,team:{
+          available:async()=>({number:"+12025550124",callbacks:true}),
+          transfer:async(number)=>{assert.equal(number,"+12025550124");connected++;return true;},
+          callback:async()=>{requested++;},
+        },run:async()=>{sent++;return {status:"accepted"};}});
+        let answer="";
+        try {
+          for(const q of questions) answer=await call.ask(q);
+          assert.deepEqual([sent,connected,requested],[messages,transfers,callbacks]);
+          assert.match(answer,expected);
+          assert.equal(call.stopped(),category==="endings");
+        } catch (error) {
+          failures.add([category,questions.join(" / "),answer,String(error).slice(0,130)].join(" | "));
+        } finally {call.close();}
+        total++;
+      }
+    }
+  }
+  assert.equal(total,300);
+  assert.deepEqual([...failures],[]);
+});
+
+test("100 synthetic pauses do not generate a premature reply or an action",async t=>{
+  t.mock.timers.enable({apis:["setTimeout","Date"],now:Date.now()});
+  const call=await replay(t,{product:saved});
+  const pauses=["ఆ","హ్మ్","అంటే","నేను అడిగేది","నా డౌట్ ఏంటంటే","ఒక్క నిమిషం","one second","hold on","give me a minute","my question is"];
+  for(let i=0;i<100;i++){
+    const before=call.spoken.length;
+    call.say(pauses[i%pauses.length]);
+    t.mock.timers.tick(180+(i*137)%670);
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(call.spoken.length,before);
+    assert.match(await call.ask("ధర ఎంత?"),/199/);
+  }
 });
