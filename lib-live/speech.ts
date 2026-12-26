@@ -4,6 +4,7 @@ import { readCallReview } from "./review";
 import { speakingStyle } from "./conversation-style";
 import type { ProductFacts } from "../lib/product-facts";
 import { directProductReply, evidencePrompt, productPrompt, selectedProductReply, spokenPassage, unknownProductAnswer, type ProductMemory } from "./product-dialogue";
+import { spokenPlan } from "./spoken-plan";
 import type { KnowledgeResult } from "./knowledge-policy";
 import { calledForReason, clearShopPriceQuestion, groundedShopReply, shopIntentInstructions } from "./shop-dialogue";
 
@@ -171,7 +172,23 @@ export function createSpeechProvider(transports:Transports={}):SpeechProvider {
         const answer=directProductReply(language,product,history,memory);
         const last=history.findLast(t=>t.role==="assistant")?.content;
         const missing=unknownProductAnswer(language,product,last);
-        if (answer && (!snippets.length || (answer!==missing && !/ష్యూర్‌గా తెలీదండి|కన్ఫర్మ్ చేసిన వివరాలు లేవండి|confirmed list of languages/u.test(answer)))) return answer;
+        if (answer && (!snippets.length || (answer!==missing && !/ష్యూర్‌గా తెలీదండి|కన్ఫర్మ్ చేసిన వివరాలు లేవండి|confirmed list of languages/u.test(answer)))) {
+          const plan=language==="Telugu" && !knowledge?.reviewedTerms && spokenPlan(product,answer,history);
+          if (!plan) return answer;
+          try {
+            const result=await send(chatUrl,{
+              method:"POST",headers:{"api-subscription-key":required(env.SARVAM_API_KEY,"SARVAM_API_KEY"),"Content-Type":"application/json"},
+              body:JSON.stringify({model,messages:plan.messages,reasoning_effort:null,max_tokens:64,response_format:{type:"json_object"}}),
+              signal:AbortSignal.any([signal,AbortSignal.timeout(850)]),redirect:"error",
+            });
+            const data=result.ok ? await result.json() : undefined;
+            signal.throwIfAborted();
+            return plan.resolve(data?.choices?.[0]?.message?.content);
+          } catch {
+            signal.throwIfAborted();
+            return plan.resolve(undefined);
+          }
+        }
         if (knowledge?.reviewedTerms) {
           if (snippets.length===1 && language===product.language) return snippets[0].text;
           return missing;

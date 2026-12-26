@@ -114,7 +114,7 @@ function contextFor(turns:readonly Turn[],language:Language):HandoffContext {
 }
 
 type Step="transfer"|"time"|"confirm";
-interface Pending {step:Step;context:HandoffContext;number?:string;when?:string}
+interface Pending {step:Step;context:HandoffContext;number?:string;when?:string;day?:string}
 export function createHandoffDialogue(tools:HandoffTools):HandoffDialogue {
   let pending:(Pending & {expires:number})|undefined;
   let offer:string|undefined;
@@ -122,8 +122,11 @@ export function createHandoffDialogue(tools:HandoffTools):HandoffDialogue {
   let tried=false;
   let closed=false;
   let notify:((text:string)=>void)|undefined;
+  const wantsCallback=(text:string)=>callback.test(text) ||
+    /(?:^| )(?:ఫోన్|కాల్) (?:చేయండి|చెయ్యండి|చేయమని చెప్పండి|చేస్తారా) (?:రేపు|తర్వాత|మళ్లీ|తరవాత|సాయంత్రం)(?: అండి)?$/u.test(text) ||
+    /(?:^| )రేపు ఫోన్ (?:చేయండి|చెయ్యండి|చేస్తారా)(?: అండి)?$/u.test(text);
   const request=(text:string)=>!negative.test(text) && !identity.test(text) && !otherTopic.test(text) &&
-    (human.test(text) || callback.test(text));
+    (human.test(text) || wantsCallback(text));
   function prompt(text:string,next:Pending):Reply {
     return {text,heard(){if (!closed) pending={...next,expires:Date.now()+30_000};}};
   }
@@ -175,7 +178,7 @@ export function createHandoffDialogue(tools:HandoffTools):HandoffDialogue {
       const confirmTransfer=previous?.step==="transfer" && (explicitYes.test(text) || allowTransfer.test(text));
       const confirmCallback=previous?.step==="confirm" && (explicitYes.test(text) || allowCallback.test(text));
       const requested=request(text);
-      const needsCallback=callback.test(text) || (offered===l.later && yes);
+      const needsCallback=wantsCallback(text) || (offered===l.later && yes);
       const time=whenWords.test(text) && text.length<=100 && !commercial.test(input);
       const timingReply=previous?.step==="time" || previous?.step==="confirm" || offered===l.later;
       if (!timingQuestion && !requested && !confirmTransfer && !confirmCallback && !(yes && (offered || previous)) &&
@@ -198,7 +201,12 @@ export function createHandoffDialogue(tools:HandoffTools):HandoffDialogue {
           if (!available.callbacks) return {text:l.unavailable};
           if (alternative.test(input)) return prompt(l.same,{step:"time",context});
           if (!time) return prompt(l.when,{step:"time",context});
-          return prompt(l.confirm,{step:"confirm",context,when:input.trim().slice(0,120)});
+          const bareDay=language==="Telugu" && /రేపు/u.test(text) && !whenWords.test(text.replace(/రేపు/gu,""));
+          if (bareDay) return prompt("రేపు ఏ టైమ్‌కి కాల్ చేస్తే మీకు వీలుగా ఉంటుంది?",{step:"time",context,day:"రేపు"});
+          const newDay=/రేపు|ఇవాళ|ఈ రోజు|ఎల్లుండి|వారం|వారము|తేదీ|today|tomorrow|repu|day\b|కాసేపట్లో|నిమిషా/u.test(text);
+          const day=newDay ? undefined : previous?.day;
+          const when=(day ? day+" " : "")+input.trim();
+          return prompt(l.confirm,{step:"confirm",context,day,when:when.slice(0,120)});
         }
         if (!available.number || tried) {
           if (available.callbacks) {offer=l.later;return {text:l.later};}

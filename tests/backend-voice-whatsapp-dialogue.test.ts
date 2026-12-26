@@ -100,6 +100,26 @@ test("an unavailable WhatsApp route offers to speak the site only with permissio
   assert.equal(unavailable.calls.length,0);
 });
 
+test("same-number imperatives require a fresh, heard offer and never authorize another recipient",async()=>{
+  for (const text of ["ఆ దీంట్లోనే పంపండి.","ఈ ఐ మీన్ ఈ నెంబర్కే పెట్టండి.","ఈ నెంబర్కే పంపు.","ఈ నెంబర్, ఈ ఈ నెంబర్కే పంపు.","ఇక్కడే పెట్టండి"]) {
+    const {turn,calls}=fixture();
+    await turn(text);
+    await turn(request);
+    await turn(text);
+    assert.equal(calls.length,0);
+    (await turn(request))!.heard!();
+    await turn(text);
+    await turn(text);
+    assert.equal(calls.length,1,text);
+  }
+  for(const text of ["ఆ","ఆ దీంట్లోనే పంపకండి","ఈ నెంబర్కే పంపు వద్దు","ఈ నెంబర్కే పంపు కానీ వేరే వాళ్లకి కూడా","ఈ నెంబర్ కాదు ఆ నెంబర్కే పంపు","వేరే నెంబర్కే పంపు","ఈ నెంబర్కే పంపగలరా?"]) {
+    const {turn,calls}=fixture();
+    (await turn(request))!.heard!();
+    await turn(text);
+    assert.equal(calls.length,0,text);
+  }
+});
+
 test("a split refusal sticks and the following capability question never reads the address",async()=>{
   const {turn,calls}=fixture(undefined,false);
   (await turn(request))!.heard!();

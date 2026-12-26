@@ -100,10 +100,10 @@ const copy:Record<SupportedLanguage,Copy>={
     confirmWithLink:"లింక్ చదవను. వాట్సాప్ మెసేజ్‌లో మాత్రం లింక్ కూడా ఉంటుంది. ఈ నంబర్‌కే పంపనా?",
     canRequest:"పంపొచ్చండి.",
     askWhatsApp:"డీటెయిల్స్‌తో పాటు వెబ్‌సైట్ లింక్ ఈ నంబర్‌కే వాట్సాప్‌లో పంపనా అండి?",
-    whatsappAccepted:"లింక్ పంపే రిక్వెస్ట్ వాట్సాప్‌కి వెళ్లింది అండి. మీ మెసేజ్‌లు చూసుకోండి.",
+    whatsappAccepted:"ఈ నంబర్‌కే రిక్వెస్ట్ వాట్సాప్‌కి వెళ్లింది. ఒక్కసారి చెక్ చేస్తారా?",
     whatsappAlreadyRequested:"రిక్వెస్ట్ వాట్సాప్‌కి వెళ్లిందండి. మళ్లీ పంపడం కుదరట్లేదు.",
     whatsappAlternative:"లింక్ మళ్లీ చెప్తానండి.",
-    priceWithheld:"ప్రైస్ ఇంకా కన్ఫర్మ్ కాలేదు, అందుకే అది పెట్టలేదు. మా టీమ్ చెక్ చేసి చెప్పగలదు.",
+    priceWithheld:"ప్రైస్ ఇంకా కన్ఫర్మ్ కాలేదని పెట్టలేదు. అది మా టీమ్‌తో చెక్ చేయొచ్చు.",
     whatsappUnconfirmed:"వాట్సాప్ మెసేజ్ వెళ్లిందో లేదో ఇంకా కన్ఫర్మ్ కాలేదండి.",
     whatsappUnavailable:"ఈ కాల్ నుంచి వాట్సాప్‌లో పంపలేనండి.",
     offer:(time,changing)=>changing ? `మీ సైట్ విజిట్‌ని ${time}, ఇండియా టైమ్‌కి మార్చనా అండి?` : `ఇండియా టైమ్ ప్రకారం ${time} సైట్ విజిట్ బుక్ చేయనా అండి?`,
@@ -226,6 +226,15 @@ const scopedConfirmation={
 };
 const no=/^(?:no(?: thanks| thank you)?|another time|can you offer another time|नहीं(?: जी)?|कोई और(?: समय| टाइम)|వద్దు|వద్దండి|కాదు|ఇంకో టైమ్(?: చెప్పండి)?)$/u;
 const maxOfferAge=60_000;
+// Spoken Telugu often includes a false start before "this number". Match the
+// entire utterance. Never discard an unknown word, another recipient or a no.
+function sameNumberInstruction(words:string) {
+  if (!words || words.length>110) return false;
+  const text=words.replace(/^(?:ఆ|అవును|సరే|ఓకే|హా) /u,"")
+    .replace(/^(?:ఈ )?(?:ఐ మీన్|i mean) /u,"")
+    .replace(/^(?:ఈ నె?ంబర్ )?(?:ఈ ){2,3}/u,"ఈ ");
+  return /^(?:(?:ఈ|అదే|ఇదే) నె?ంబర్ ?క[ిే]|దీంట్లోనే|దాంట్లోనే|ఇందులోనే|దీనికే|ఇక్కడే|ఇదే వాట్సాప్లో) (?:పంపు|పంపండి|పంపండీ|పంపించండి|పెట్టు|పెట్టండి|పెట్టండీ)(?: అండి| ప్లీజ్)?$/u.test(text);
+}
 type Pending = {kind:"whatsapp";stepId:string;expiry:number;topics:ProductTopic[]} |
   {kind:"spokenSite";expiry:number} |
   {kind:"visit"|"change";stepId:string;expiry:number;offers:Offer[]};
@@ -241,6 +250,8 @@ export function createCallFollowupDialogue(language:Language,grant:CallFollowupG
   let pending:Pending|undefined;
   let turn=0;
   let whatsappStatus:ActionStatus|undefined;
+  let acceptedTopics:ProductTopic[]=[];
+  let omittedPrice=false;
   let skipSpokenSite=false;
   let recentMessage=false;
   const request=(action:CallFollowupAction,stepId:string,signal:AbortSignal,slotId?:string)=>
@@ -266,6 +277,10 @@ export function createCallFollowupDialogue(language:Language,grant:CallFollowupG
       const result=await run({token:grant.token,action:"whatsapp.send",stepId:offer.stepId,consent:true,
         confirmedAt:Date.now(),language,topics:offer.topics},signal);
       whatsappStatus=result.status;
+      if (whatsappStatus==="accepted") {
+        acceptedTopics=offer.topics;
+        omittedPrice=result.priceWithheld===true;
+      }
       if (whatsappStatus==="accepted" && result.priceWithheld) {
         return {text:wording.whatsappAccepted+" "+wording.priceWithheld};
       }
@@ -273,6 +288,18 @@ export function createCallFollowupDialogue(language:Language,grant:CallFollowupG
       whatsappStatus="unknown";
     }
     return whatsappReply(whatsappStatus);
+  }
+  function confirmExisting(words:string,context:FollowupContext) {
+    if (language!=="Telugu" || whatsappStatus!=="accepted") return whatsappReply(whatsappStatus ?? "unknown",true,true);
+    const recent=context.turns?.filter(turn=>turn.speaker==="Agent" && turn.actionReply).slice(-4) ?? [];
+    const sentTo="అవునండి, మీరు మాట్లాడుతున్న నంబర్‌కే.";
+    const contents=omittedPrice ? "ఆ మెసేజ్‌లో లింక్ ఉంది. ప్రైస్ మాత్రం పెట్టలేదు." :
+      acceptedTopics.length===1 && acceptedTopics[0]==="website" ? "మీరు అడిగిన వెబ్‌సైట్ లింక్ ఆ మెసేజ్‌లోనే ఉంది." :
+        "వెబ్‌సైట్ లింక్ కూడా ఆ మెసేజ్‌లోనే ఉంది.";
+    const status="వాట్సాప్ రిక్వెస్ట్ తీసుకుంది. మీకు మెసేజ్ కనిపిస్తోందా?";
+    const choices=/డ[ీి]ట|లింక్|details|link/u.test(words) ? [contents,sentTo,status] : [sentTo,status,contents];
+    const line=[...choices,wording.whatsappAlreadyRequested].find(s=>!recent.some(t=>t.text===s));
+    return {text:line ?? (recent.at(-1)?.text===status ? wording.whatsappAlreadyRequested : status)};
   }
   function nextVisit(offers:Offer[],kind:"visit"|"change"):ActionReply {
     const current=offers[0];
@@ -307,8 +334,10 @@ export function createCallFollowupDialogue(language:Language,grant:CallFollowupG
     recentMessage=!!whatsapp && whatsapp!=="decline";
     if (whatsapp==="decline") return {text:wording.noConsent};
     if (whatsapp==="messageOnly") skipSpokenSite=true;
+    const sameNumber=sameNumberInstruction(words);
+    if (sameNumber && whatsappStatus) return confirmExisting(words,context);
     if (preceding && (yes.test(words) || scopedConfirmation[preceding.kind].test(words) ||
-      (preceding.kind==="whatsapp" && whatsapp==="request"))) {
+      (preceding.kind==="whatsapp" && (whatsapp==="request" || sameNumber)))) {
       if (preceding.expiry<=Date.now()) return {text:preceding.kind==="whatsapp" ? wording.whatsappUnavailable : wording.visitUnconfirmed};
       signal.throwIfAborted();
       if (preceding.kind==="whatsapp") {
@@ -338,6 +367,7 @@ export function createCallFollowupDialogue(language:Language,grant:CallFollowupG
         if (!website) return {text:wording.whatsappUnavailable};
         return ask({kind:"spokenSite",expiry:Date.now()+maxOfferAge},wording.whatsappUnavailable+" "+wording.offerSite);
       }
+      if (whatsappStatus && /(?:ఈ|ఇదే|అదే) నె?ంబర్/u.test(words)) return confirmExisting(words,context);
       if (whatsappStatus) return whatsappReply(whatsappStatus,true,whatsapp==="capability");
       const topics=preceding?.kind==="whatsapp" && (whatsapp==="messageOnly" || whatsapp==="capability")
         ? preceding.topics : requestedTopics(words,context);

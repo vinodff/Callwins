@@ -48,7 +48,7 @@ const bot=/\b(?:are you|is this) (?:real\b|(?:an? )?(?:human|bot|ai|robot)\b)|(?
 const notAsking=/అడగలే|అడగట్లే|చెప్పొద్దు|చెప్పకండి|వద్దు|\b(?:don t (?:repeat|tell|say|want)|didn t ask|not asking|stop repeating)\b|मत बताइए/u;
 // "Can I speak to you?" asks for the floor, not the name of the speaker.
 const wantsFloor=/^(?:(?:ఏంటి|ఒక్కసారి|నేను|అండి|కాదు|మరి) )*(?:(?:నీతో|మీతో) (?:నేను )?మాట్లాడ(?:తా\S*|గలనా|ొచ్చా|వచ్చా|చ్చా|ాలా|ాలి)|can i (?:speak|talk) (?:to|with) you|क्या मैं आपसे बात कर सकत[ाी] हूँ)(?: అండి| please)?$/u;
-const social=/^(?:(?:హలో|హాయ్|hello|hi) )?(?:ఎలా ఉన్నారు|ఎలాగున్నారు|ఎలా ఉన్నావ్|ఎలా ఉన్నావు|బాగున్నారా|బాగున్నావా|how are you|how s it going|कैसे हैं)(?: అండి| మీరు| today)?$/u;
+const social=/^(?:(?:హలో|హాయ్|hello|hi) )?(?:(?:మీరు |నువ్వు )?(?:ఎలా ఉన్నారు|ఎలాగున్నారు|ఎలా ఉన్నావ్|ఎలా ఉన్నావు|బాగున్నారా|బాగున్నావా)|how are you|how s it going|कैसे हैं)(?: అండి| మీరు| today)?$/u;
 
 export function conversationIntent(input:string):ConversationTopic|undefined {
   const text=normalizeSpeech(input);
@@ -65,7 +65,7 @@ export function conversationIntent(input:string):ConversationTopic|undefined {
 // Use the current utterance only. Prior answers often include the assistant's
 // own name and would otherwise satisfy this check on every turn.
 export function groundedConversationTopic(topic:ConversationTopic,input:string):ConversationTopic {
-  if (!["agent_name","agent_identity","call_reason","repeat_reply"].includes(topic)) return topic;
+  if (!["agent_name","agent_identity","call_reason","repeat_reply","small_talk"].includes(topic)) return topic;
   const text=normalizeSpeech(input);
   const direct=conversationIntent(text);
   if (direct) return direct;
@@ -141,7 +141,7 @@ export function conversationReply(intent:ConversationTopic,language:Language,pro
       if (language==="English") return "I can hear you. Can you hear me?";
       break;
     case "small_talk":
-      if (language==="Telugu") return "బాగున్నానండి, మీరు ఎలా ఉన్నారు?";
+      if (language==="Telugu") return last?.includes("మీరు ఎలా ఉన్నారు") ? "బాగున్నానండి, థాంక్స్." : "బాగున్నానండి, మీరు ఎలా ఉన్నారు?";
       if (language==="Hindi") return "मैं ठीक हूँ, आप कैसे हैं?";
       if (language==="English") return "I’m doing well, thanks. How are you?";
       break;

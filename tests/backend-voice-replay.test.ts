@@ -10,6 +10,9 @@ import type { RunCallFollowup } from "../lib-live/call-followup";
 import { answerKnowledge } from "../lib-live/knowledge-search";
 import { emptyKnowledge } from "../lib-live/knowledge-policy";
 import { createHandoffDialogue, type HandoffTools } from "../lib-live/handoff-dialogue";
+import { spokenPlan, playedTopic } from "../lib-live/spoken-plan";
+import { groundedConversationTopic } from "../lib-live/conversation-controls";
+import { directProductReply } from "../lib-live/product-dialogue";
 
 const answers={
   overview:"ప్రాక్టీస్ చేయొచ్చు.",support:"హెల్ప్ పేజీ చూడండి.",
@@ -95,6 +98,110 @@ const saved:ProductFacts={name:"ఇంటర్వ్యూ విన్",spoken
   answers:{...answers,overview:"మీ రెజ్యూమే బట్టి, ఇంటర్వ్యూలో ఆన్సర్ ఎలా చెప్పొచ్చో ఈ టూల్ చూపిస్తుంది. లైవ్‌లో వాడాలంటే అందరూ ఓకే చెప్పాలి.",
     pricing:"20 మినిట్స్‌కి 199 రూపాయలు. 60 మినిట్స్‌కి 499 రూపాయలు. 150 మినిట్స్‌కి 999 రూపాయలు.",
     website:"ఇంటర్వ్యూ విన్ డాట్ లైవ్. ఇంటర్వ్యూ విన్ మధ్యలో స్పేస్ ఇవ్వకండి."}};
+
+// The 127-second WhatsApp test. Replay caller events only, with the original
+// overlap, an adversarial small_talk prediction and an offline delivery receipt.
+const whatsappPilot=[
+  "ఓకేనండి, మాట్లాడండి.",
+  "ఐ మీన్ నేను మాట్లాడమన్నాను అంతే.",
+  "మేము బాగానే ఉన్నామండి.",
+  "మీరు ఎందుకు లేరు, ఫోన్ చేయండి రేపు.",
+  "అసలు మీరు ఎందుకు ఫోన్ చేశారో చెప్పండి ప్లీజ్.",
+  "ఓకే, ఇప్పుడు ఎందుకు? ఇప్పుడు దాని యూజ్ ఏంటి?",
+  "దా.",
+  "దాని యూజ్ ఏంటనుకుంటున్నాను.",
+  "అసలు ఎందుకు ఫోన్ చేశారు?",
+  "ఓకే, దీని ప్రైస్ ఎంత?",
+  "మీరు వాట్సాప్లో డీటెయిల్స్ పెట్టగలరా?",
+  "ఆ దీంట్లోనే పంపండి.",
+  "ఈ ఐ మీన్ ఈ నెంబర్కే పెట్టండి.",
+  "మీరు ఈ నెంబర్ కి డీటెయిల్స్ పెట్టండి వాట్సాప్ లో.",
+  "ఈ నెంబర్కే పంపు.",
+  "ఈ నెంబర్, ఈ ఈ నెంబర్కే పంపు.",
+];
+
+test("127s pilot handles all 16 caller events and authorizes only one message",async t=>{
+  const product={...saved,answers:{...saved.answers,features:"ఇంటర్వ్యూ, మీటింగ్, గ్రూప్ డిస్కషన్ మోడ్స్ ఉన్నాయి."}};
+  const actions:string[]=[];
+  const call=await replay(t,{product,prediction:"small_talk",
+    team:{available:async()=>({callbacks:true}),transfer:async()=>assert.fail(),callback:async()=>assert.fail()},
+    lookup:async()=>({product,revision:1,blocked:["pricing","offers"],snippets:[]}),
+    run:async request=>{actions.push(request.action);return {status:"accepted",priceWithheld:true};},
+  });
+  const q=whatsappPilot;
+  assert.match(await call.ask(q[0]),/రెజ్యూమే/u);
+  assert.match(await call.ask(q[1]),/మోడ్స్/u);
+  assert.match(await call.ask(q[2]),/మంచిదండి/u);
+  assert.match(await call.ask(q[3]),/రేపు.*టైమ్/u);
+  const reason=await call.ask(q[4]);
+  assert.match(reason,/ప్రాక్టీస్/u);
+  const first=await call.ask(q[5]);
+  call.say(q[6]);
+  const next=await call.ask(q[7]);
+  assert.notEqual(first,next);
+  assert.match(next,/అడిగారనుకోండి/u);
+  for (const answer of [first,next]) {
+    assert.match(answer,/రెజ్యూమే.*లైవ్.*అంద/u);
+    assert.match(answer,/ఇంటర్వ్యూలో/u);
+    assert.equal(playedTopic(product,answer),"overview");
+  }
+  const repeatedReason=await call.ask(q[8]);
+  assert.match(repeatedReason,/ప్రాక్టీస్/u);
+  assert.notEqual(repeatedReason,reason);
+  assert.match(await call.ask(q[9]),/కన్ఫర్మ్/u);
+  assert.match(await call.ask(q[10]),/ఈ నంబర్/u);
+  assert.equal(actions.length,0);
+  assert.match(await call.ask(q[11]),/వెళ్లింది.*ప్రైస్/u);
+  const followups=[];
+  for (const text of q.slice(12)) {
+    const answer=await call.ask(text);
+    assert.doesNotMatch(answer,/చెప్తారా|అర్థం కాలేదు|టీమ్|డాట్ లైవ్/u);
+    followups.push(answer);
+  }
+  assert.equal(new Set(followups).size,4);
+  assert.deepEqual(actions,["whatsapp.send"]);
+  assert.deepEqual(call.transcript.filter(t=>t.speaker==="Contact").map(t=>t.text),q);
+  assert.doesNotMatch(call.spoken.join(" "),/బాగున్నానండి|మీరు ఎలా ఉన్నారు|499|999/u);
+});
+
+test("a social prediction must have evidence in the current turn",()=>{
+  for (const words of whatsappPilot) assert.notEqual(groundedConversationTopic("small_talk",words),"small_talk");
+  assert.equal(groundedConversationTopic("small_talk","మీరు ఎలా ఉన్నారు?"),"small_talk");
+});
+
+test("an example follows the played explanation without changing the facts",async t=>{
+  const call=await replay(t,{product:saved,prediction:"small_talk"});
+  await call.ask("దీని యూజ్ ఏంటి?");
+  const example=await call.ask("ఒక ప్రాజెక్ట్ ఎగ్జాంపుల్ చెప్పండి.");
+  assert.match(example,/ప్రాజెక్ట్.*అడిగారనుకోండి.*రెజ్యూమే.*లైవ్.*అంద/u);
+  assert.equal(playedTopic(saved,example),"overview");
+});
+
+test("reworded setup keeps the platform question and masked turns establish no topic",()=>{
+  const download="డౌన్‌లోడ్స్‌లో సెటప్ ఫైల్ ఓపెన్ చేసి ఇన్‌స్టాల్ చేయండి.";
+  const product={...saved,answers:{...saved.answers,download}};
+  assert.equal(playedTopic(product,""),undefined);
+  const ask={role:"user" as const,content:"ఇన్‌స్టాల్ ఎలా చేయాలో సింపుల్‌గా చెప్పండి"};
+  const varied=spokenPlan(product,download,[ask])!.resolve('{"choices":[1,1]}');
+  assert.notEqual(varied,download);
+  const next=(content:string)=>directProductReply("Telugu",product,[ask,{role:"assistant",content:varied},{role:"user",content}]) ?? "";
+  assert.match(next("ల్యాప్టాప్"),/విండోసా/u);
+  assert.match(next("అర్థం కాలేదు"),/ఫోన్.*ల్యాప్/u);
+});
+
+test("a phrasing plan rejects invented answers, preserves conditions and follows the current edition",()=>{
+  const h=[{role:"user" as const,content:"దాని యూజ్ ఏంటి?"}];
+  const plan=spokenPlan(saved,saved.answers.overview!,h)!;
+  for (const reply of ['{"choices":[1,1,1,1]}','{"choices":[true,2,-3]}','{"text":"free trial"}',undefined]) {
+    const line=plan.resolve(reply);
+    assert.match(line,/రెజ్యూమే.*లైవ్.*అంద/u);
+    assert.doesNotMatch(line,/free|డిస్కౌంట్|ధర/u);
+    assert.equal(playedTopic(saved,line),"overview");
+    assert.equal(playedTopic({...saved,answers:{overview:"మారింది."}},line),undefined);
+  }
+  assert.equal(spokenPlan(saved,saved.answers.pricing!,h),undefined);
+  assert.equal(spokenPlan(saved,saved.answers.overview!,[{role:"user",content:"మళ్లీ చెప్పండి"}]),undefined);
+});
 
 // The 96-second call had ten contact events. The caller interrupted the second
 // WhatsApp answer. Replay the last busy turn separately if the new close wins.
