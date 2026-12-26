@@ -5,7 +5,7 @@ import { readPropertyProject } from "../lib/property-data";
 import { readShopFacts } from "../lib/shop-facts";
 import { readProductFacts, type ProductFacts } from "../lib/product-facts";
 import { createRoomTone } from "./room-tone";
-import { attentionCue, hesitationCue, listenerCue, productClosing, productOpening, productSignOff, rememberAnswer, retrievalQuestion, type ProductMemory } from "./product-dialogue";
+import { attentionCue, hesitationCue, listenerCue, nameCue, productClosing, productOpening, productSignOff, rememberAnswer, retrievalQuestion, voiceFeedback, type ProductMemory } from "./product-dialogue";
 import { liveFacts, traceVoice, turnPause, withheld, type VoiceLookup, type VoicePath } from "./voice-turn";
 import type { HandoffDialogue } from "./handoff-dialogue";
 import { commercialTopics } from "./knowledge-policy";
@@ -138,7 +138,14 @@ export function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, app
   let pendingThanks:string|undefined;
   let repeatTimer: ReturnType<typeof setTimeout> | undefined;
   let interruptionTimer:ReturnType<typeof setTimeout>|undefined;
+  let pausedAudio:ReturnType<typeof Promise.withResolvers<void>>|undefined;
+  let suggestingTeam=false;
+  function resumeSpeech() {
+    pausedAudio?.resolve();
+    pausedAudio=undefined;
+  }
   let shortCue=false;
+  let namePromptUntil=0;
   let promptedAfterPause=false;
   let awaitingTranscript = false;
   let askedToRepeat = false;
@@ -170,6 +177,7 @@ export function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, app
     if (closed) return;
     closed = true; clearTimeout(startTimer); clearTimeout(lifetime);
     clearInterval(roomTimer);
+    resumeSpeech();
     clearTimeout(interruptionTimer);
     clearTimeout(goodbyeTimer);
     clearTimeout(repeatTimer);
@@ -188,9 +196,12 @@ export function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, app
     turns=[...turns.slice(-19),{...turn,actionReply,revision}];
   }
   function interrupt() {
+    resumeSpeech();
     if (closed || goodbyeTimer || (!generation && !waiting)) return;
     traceVoice("interruption",Date.now()-started,language);
     if (offering) followup?.clear();
+    if (suggestingTeam) handoff?.clear();
+    suggestingTeam=false;
     offering=false;
     generation?.abort(); generation=undefined; waiting=undefined;
     audioUntil=0;
@@ -244,20 +255,21 @@ export function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, app
         return {...(t.actionReply ? {actionReply:true}:{}),role:previous ? "assistant" as const : "user" as const,
           content:sensitive ? "" : index===turns.length-1 ? prompt : t.text};
       });
-      const held=knowledge && !initial ? withheld(language,request,knowledge) : undefined;
-      const answer=(opening && knowledge ? productOpening(language,knowledge.product) : initial) || actionReply?.text || acknowledgment || held ||
+      const feedback=product && !initial && voiceFeedback(language,prompt);
+      const held=knowledge && !initial && !feedback ? withheld(language,request,knowledge) : undefined;
+      const answer=(opening && knowledge ? productOpening(language,knowledge.product) : initial) || actionReply?.text || acknowledgment || feedback || held ||
         await speech.reply({language,brief:input.brief,history,context:product && (knowledge || memory.topic || memory.device || memory.clarifications)
           ? {product,memory:{...memory},knowledge} : context},signal);
       if (closed || signal.aborted) return;
       const safe=knowledge && !initial ? withheld(language,possibleAmount(answer) ? "pricing "+answer : answer,knowledge) ?? answer : answer;
-      const path:VoicePath=actionReply ? "action" : initial || acknowledgment ? "control" : held || safe!==answer ? "unverified" :
+      const path:VoicePath=actionReply ? "action" : initial || acknowledgment || feedback ? "control" : held || safe!==answer ? "unverified" :
         product && Object.values(product.answers).some(value=>value && (value===safe || value.includes(safe))) ? "approved" :
         knowledge?.snippets.some(s=>s.text===safe) ? "search" : "model";
       traceVoice("decision",Date.now()-began,language,path,knowledge?.revision);
       const observed=!initial && !actionReply && !acknowledgment && handoff ? handoff.observe(safe,turns,language) : safe;
       const identity=!initial && !introduced && product ? identityLine(language,product) : undefined;
       const text=identity && !observed.includes(identity) ? identity+" "+observed : observed;
-      offering=offering || observed!==safe;
+      suggestingTeam=observed!==safe;
       if (!text.trim() || text.length>8000) throw Error("Invalid speech response");
       let sent=0;
       for await (const bytes of speech.synthesize(text,language,signal,input.product ? "conversational" : undefined)) {
@@ -265,6 +277,9 @@ export function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, app
         for (let i=0;i<bytes.length;i+=320) {
           const ahead=audioUntil-Date.now()-160;
           if (ahead>0) await delay(Math.ceil(ahead),undefined,{signal});
+          // Don't discard a whole answer on voice activity alone. Stop feeding
+          // audio while recognition distinguishes a short cue from a new turn.
+          if (pausedAudio) await pausedAudio.promise;
           if (closed || signal.aborted) return;
           if (ws.bufferedAmount>256_000 || sent+Math.min(320,bytes.length-i)>960_000) throw Error("Speech exceeded output limit");
           const frame=bytes.subarray(i,i+320);
@@ -304,8 +319,12 @@ export function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, app
             awaitingTranscript=true;
             // A short "hmm" often means keep going. Sustained speech or a
             // meaningful final transcript still clears the carrier buffer.
-            shortCue=!!input.product && !offering && !handoff?.pending() && !!(generation || waiting);
-            if (shortCue) interruptionTimer=setTimeout(()=>{shortCue=false;interrupt();},introduced ? 240 : 550);
+            shortCue=!!input.product && !offering && (!handoff?.pending() || suggestingTeam) && !!(generation || waiting);
+            if (shortCue) interruptionTimer=setTimeout(()=>{
+              if (!generation && !waiting) return;
+              pausedAudio ??= Promise.withResolvers<void>();
+              interruptionTimer=setTimeout(()=>{shortCue=false;interrupt();},1500);
+            },introduced ? 240 : 550);
             else interrupt();
           },
           onSpeechEnd:() => {
@@ -316,11 +335,12 @@ export function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, app
             // Give recognition time to finalize. A false start can interrupt the call without producing usable text.
             repeatTimer=setTimeout(() => {
               awaitingTranscript=false;
+              resumeSpeech();
+              if (shortCue) {shortCue=false;speechEnded=0;return;}
               fragment=undefined;
               handoff?.clear();
               followup?.clear();
               if (pendingThanks) {sayGoodbye(pendingThanks);return;}
-              if (shortCue) {shortCue=false;return;}
               if (askedToRepeat) {sayGoodbye(unheardGoodbye(language)); return;}
               askedToRepeat=true;
               const retry=introduced ? repeatLine(language) : greeting();
@@ -333,15 +353,27 @@ export function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, app
             try {
               clearTimeout(interruptionTimer);
               clearTimeout(repeatTimer);
+              resumeSpeech();
               awaitingTranscript=false;
               askedToRepeat=false;
               if (speechEnded) traceVoice("recognized",Date.now()-speechEnded,language);
               const attention=!!input.product && attentionCue(text);
               const hesitation=attention && language==="Telugu" && hesitationCue(text);
-              const listening=(shortCue && listenerCue(text)) ||
-                (attention && !!(generation || waiting) && (!introduced || shortCue || hesitation));
+              const named=input.product && nameCue(text,input.product);
+              if (!named) namePromptUntil=0;
+              // The carrier can acknowledge the last frame before the recognizer
+              // finalizes the overlap. A real answer to that offer still counts.
+              const speaking=!!(generation || waiting);
+              const pending=handoff?.pending() || followup?.pending();
+              const echoedName=named && !offering && (shortCue || speaking || (!pending && Date.now()<namePromptUntil));
+              const listening=echoedName || (shortCue && hesitation) ||
+                (shortCue && !pending && listenerCue(text)) ||
+                (attention && speaking && (!introduced || shortCue || hesitation));
               shortCue=false;
-              if (listening) {speechEnded=0;add({speaker:"Contact",text});return;}
+              // Keep the raw event for review without displacing the caller's
+              // question in retrieval, the active model request or a staff brief.
+              if (listening) {speechEnded=0;append({speaker:"Contact",text});return;}
+              if (named) namePromptUntil=Date.now()+4000;
               interrupt();
               add({speaker:"Contact",text});
               const trailingThanks=pendingThanks && (listenerCue(text) || hesitation) ? pendingThanks : undefined;
@@ -358,7 +390,7 @@ export function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, app
                 return;
               }
               if (goodbye) {sayGoodbye(goodbye); return;}
-              if (!introduced && attention) {void speak(greeting());return;}
+              if (!introduced && (attention || named)) {void speak(greeting());return;}
               const pause=input.product && !turn.ack && turnPause(turn.question);
               if (pause) {
                 fragment=pause.join ? turn.question : undefined;
@@ -413,6 +445,7 @@ export function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, app
       } else if (event.event==="playedStream" && waiting && event.name===waiting.id) {
         traceVoice("played",Date.now()-started,language);
         offering=false;
+        suggestingTeam=false;
         introduced=true;
         add({speaker:"Agent",text:waiting.text},waiting.actionReply,waiting.revision); waiting.heard?.(); waiting=undefined;
         if (goodbyeTimer) finishGoodbye();

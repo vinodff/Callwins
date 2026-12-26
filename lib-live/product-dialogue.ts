@@ -1,12 +1,13 @@
 import { productTopics, type ProductFacts, type ProductTopic } from "../lib/product-facts";
 import { possibleAmount, claimsAction } from "../lib/product-claims";
+import { blockedKnowledgeQuestion, commercial } from "./knowledge-policy";
 import type { Language } from "../lib/types";
 import type { ChatTurn } from "./speech";
 import { openingLine, readCallLanguageRequest, refusalGoodbye } from "./conversation-style";
 import { conversationIntent, conversationReply, conversationTopics, groundedConversationTopic, introduction, languageTurn, normalizeSpeech as clean, teluguIdentity, type ConversationTopic } from "./conversation-controls";
 // A line check or a backchannel isn't permission to start the product overview.
 const hesitation=/^(?:yeah|yaar|యా|యార్|ఆ+|అ+|హా+|హ్మ్|హ్మ్మ్|ఉమ్|ఉం|మ్|అహా|హుమ్|ఉహ్|u+h+|u+m+|h*m+)$/u;
-const attention=/^(?:hello|hi|hey|హలో|హాయ్|ఏవండ[ిీ]|అండ[ిీ]|సార్|మేడం|హెలో|హల్లో|andi|evandi|हेलो|जी)$/u;
+const attention=/^(?:hello|hi|hey|హలో|హాయ్|ఆయ్|ఏవండ[ిీ]|అండ[ిీ]|సార్|మేడం|హెలో|హల్లో|andi|evandi|हेलो|जी)$/u;
 const lineCheck=/^(?:హలో |hello )?(?:(?:నా |మీకు |నా మాట |నా వాయిస్ )?(?:వినపడుతుందా|వినిపిస్తోందా|వినిపిస్తుందా)|లైన్లో ఉన్నారా|ఉన్నారా|can you hear me|are you there)(?: అండి)?$/u;
 const permission=/^(?:(?:ఆ|హా|అవును|అండి|సరే|ఓకే|ఓకె|yes|ok(?:ay)?|please|yeah|హలో) )*(?:చెప్పు|చెప్పండి|చెప్పండీ|మాట్లాడండి|మాట్లాడొచ్చు|మాట్లాడచ్చు|చెప్పొచ్చు|go ahead|tell me|speak|yes please|बताइए|बोलिए)(?: అండి| please)?$/u;
 const affirmative=/^(?:అవును|సరే|ఓకే|ఓకె|yes|ok(?:ay)?|हाँ)(?: అండి| జీ)?$/u;
@@ -21,6 +22,30 @@ export function hesitationCue(input:string) {
 export function attentionCue(input:string) {
   const text=clean(input);
   return text.length<=60 && (lineCheck.test(text) || hesitationCue(text) || text.split(" ").every(word=>attention.test(word) || hesitation.test(word)));
+}
+
+// Recognizers can return a boosted name as a whole turn. A real question
+// containing that name must still interrupt, including short ones like "price?".
+export function nameCue(input:string,product:ProductFacts) {
+  const text=clean(input).replace(/^(?:ఆ|హా|హలో|hello|yes) /u,"").replace(/ (?:అండి|అవుతుంది)$/u,"");
+  const name=clean(product.name),speaker=clean(product.spokenName ?? "");
+  if (!text || !name) return false;
+  const named=text===name || !!speaker && (text===speaker || text===name+" "+speaker || text===speaker+" "+name);
+  return named && !productSignOff(input) && !refusalGoodbye(product.language,input) && !negative.test(text) && !affirmative.test(text);
+}
+
+export function voiceFeedback(language:Language,input:string) {
+  if (language!=="Telugu") return;
+  const text=clean(input);
+  if (/(?:వాయిస్|తెలుగులో|మాట్లాడ|voice|sound).{0,60}(?:నేచురల్|నాచురల్|natural|robotic)/u.test(text) &&
+      /రాదు|రావు|లేదు|లేదండి|కాదు|రావట్లే|అలా కాకుండా|మార్చ|not natural|robotic/u.test(text)) {
+    // A remark about production costs isn't a price request. Check all the
+    // remaining words for a separate question before acknowledging style.
+    const rest=text.replace(/(?:కాస్ట్|ఖర్చు) ఎక్కువ(?:గా)? (?:అవుతుంది|అవుతది|ఉంటుంది)$/u,"").trim();
+    if (blockedKnowledgeQuestion(rest,[...commercial]) || matchTopic(rest,[]) || productLanguageQuestion(rest) ||
+        conversationIntent(rest) || /ఎలా|ఎన్ని|ఏంటి|చెప్ప|అడుగు|ఉందా|ఏమిటి|\b(?:what|where|can i|how|when)\b/u.test(rest)) return;
+    return "అర్థమైంది. కాస్త మామూలుగా మాట్లాడతా.";
+  }
 }
 const setup=/download|install|setup|set up|డౌన్\s*లో[డద]|డౌన్లో|ఇన్?స్టా|ఇన్స్టా|సెటప్|సెట్ అప్|डाउनलोड|इंस्टॉल|सेटअप/u;
 const website=/web\s*site|domain|url\b|వెబ్\s*సైట|వెబ్ అడ్రస్|లింక్|लिंक|वेबसाइट|\blink\b/u;
@@ -150,7 +175,7 @@ function priorExchanges(history:ChatTurn[],profile?:{product:ProductFacts;langua
     }
     const question=clean(readCallLanguageRequest(turn.content)?.continuation ?? turn.content);
     if (!question || conversationIntent(question)) {pending=undefined;continue;}
-    if (!attentionCue(question) && !listenerCue(question) && !again.test(question) &&
+    if (!(profile && nameCue(question,profile.product)) && !attentionCue(question) && !listenerCue(question) && !again.test(question) &&
         !productSignOff(question) && !/^(?:nice|నైస్|సరేనండి)(?: అండి)?$/u.test(question)) {
       pending={question};
       exchanges.push(pending);
@@ -371,6 +396,17 @@ export function directProductReply(language:Language,product:ProductFacts,histor
   if (!text) return answerLineCheck(language,product,history.at(-1)?.content ?? "",last);
   const closing=productClosing(language,text,last);
   if (closing) return closing;
+  if (language==="Telugu") {
+    if (nameCue(text,product)) return last?.includes("ఏం తెలుసుకోవాల") ? "ఆ, చెప్పండి. వింటున్నా." : "చెప్పండి, ఏం తెలుసుకోవాలండి?";
+    const feedback=voiceFeedback(language,text);
+    if (feedback) return feedback;
+    if (/^(?:మాట్లాడుతది|మాట్లాడుతుంది|మాట్లాడతది)$/u.test(text)) return "మీరు యాప్ గురించి అడుగుతున్నారా?";
+    if (/^ఇంకా(?: ఏంటి| చెప్పండి)?$/u.test(text)) {
+      if (last?.includes("వినిపిస్తోందా")) return "టూల్ ఎలా పనిచేస్తుందో చెప్పనా?";
+      if (memory?.topic==="download") return "మీది ఫోనా, ల్యాప్‌టాపా?";
+      return "ఇంకేం తెలుసుకోవాలండి?";
+    }
+  }
   if (productLanguageQuestion(text)) {
     if (language==="Telugu") return "యాప్‌లో ఏ భాషలు సపోర్ట్ చేస్తాయో నా దగ్గర కన్ఫర్మ్ చేసిన వివరాలు లేవండి.";
     if (language==="English") return "I don’t have a confirmed list of languages the app supports.";
@@ -387,12 +423,17 @@ export function directProductReply(language:Language,product:ProductFacts,histor
     if (repair) return repair;
   }
   const intent=conversationIntent(text);
+  if (intent==="call_reason" && /ఎవర[ుూ]|ఎవరండ|who (?:is|are)|कौन/u.test(text) && !key) return introduction(language,product);
   if (intent==="agent_name" && key && key!=="overview" && language===product.language && product.answers[key]) {
     const name=conversationReply(intent,language,product,previous);
     if (name) return name+" "+product.answers[key];
   }
   if (intent && (!key || key==="overview" || intent==="agent_name" || intent==="agent_identity")) {
     return conversationReply(intent,language,product,previous);
+  }
+  if (language==="Telugu" && !key && /(?:పర్సనల్|personal) (?:అకౌంట్|అకౌంటు|account)/u.test(text) &&
+      !/లాగిన్|సైన్ ఇన్|ఎలా|login|sign in/u.test(text)) {
+    return /ఒక్కడి|ఒక్కరే|ఒక్కరు|only me|just me/u.test(text) ? "ఒక అకౌంట్ ఒక్కరే వాడాలా అని అడుగుతున్నారా?" : "మీ పర్సనల్ అకౌంట్‌తో లాగిన్ అవ్వడం గురించా?";
   }
   if (language==="Telugu" && language===product.language) {
     if (negative.test(text) && last?.includes("వినిపిస్తోందా")) return "హలో అండి, ఇప్పుడు వినిపిస్తోందా?";
@@ -437,8 +478,21 @@ export function directProductReply(language:Language,product:ProductFacts,histor
   if (key) return product.answers[key] ?? unknownProductAnswer(language,product,last);
 }
 
-// When a local rule is inconclusive, classify both conversation and product
-// topics in one request. Keep the response vocabulary closed and tenant-specific.
+// A high search score is not sufficient to read a web page aloud. Require a
+// complete statement in the conversation language, also for older saved indexes.
+const speechScripts:Record<Language,RegExp>={
+  Telugu:/\p{Script=Telugu}/u,Hindi:/\p{Script=Devanagari}/u,Marathi:/\p{Script=Devanagari}/u,
+  English:/\p{Script=Latin}/u,Tamil:/\p{Script=Tamil}/u,Kannada:/\p{Script=Kannada}/u,Malayalam:/\p{Script=Malayalam}/u,
+};
+
+export function spokenPassage(language:Language,text:string) {
+  const line=text.trim();
+  if (!line || line.length>540 || !/[.!।]$/u.test(line) || possibleAmount(line) || claimsAction(line) || /https?:|www\.|@/iu.test(line)) return false;
+  const words=line.split(/\s+/u);
+  const local=words.filter(word=>speechScripts[language].test(word));
+  return local.length>=2 && local.length*2>=words.length && (language!=="English" || /[a-z]/u.test(line));
+}
+
 export function evidencePrompt(question:string,memory:ProductMemory|undefined,snippets:readonly {text:string}[]) {
   // Keep this decision separate from the larger conversation topic menu.
   // No source metadata or actions are exposed to the evidence selector.
@@ -475,10 +529,16 @@ export function selectedProductReply(language:Language,product:ProductFacts,cont
   let result;
   try {result=JSON.parse(content);} catch {return unknown;}
   const key=result?.topic;
+  if (key==="unknown" && language==="Telugu" && history.length) {
+    const question=pendingTurn(history);
+    const incomplete=!/[?？]|ఎలా|ఏంటి|ఎంత|ఎప్పుడు|ఎక్కడ|ఉందా|చెప్ప|తుందా|వచ్చా|తెలుసా|\b(?:what|when|how|can|is|does|where)\b/iu.test(question);
+    if (incomplete && last?.includes("మామూలుగా మాట్లాడతా")) return "చివరి మాట అర్థం కాలేదండి. ఇంకోసారి చెప్తారా?";
+    return "ఆ విషయం నాకు పక్కాగా తెలీదండి.";
+  }
   if (snippets.length && (typeof key!=="string" || !/^excerpt_[0-9]$/u.test(key))) return unknown;
   if (typeof key==="string" && /^excerpt_[0-9]$/u.test(key)) {
     const excerpt=snippets[Number(key.slice(8))]?.text;
-    return excerpt && excerpt.length<=540 && !possibleAmount(excerpt) && !claimsAction(excerpt) && !/https?:|www\.|@/i.test(excerpt) ? excerpt : unknown;
+    return excerpt && spokenPassage(language,excerpt) ? excerpt : conversationReply("clarify",language,product,last) ?? unknown;
   }
   if (key==="repeat_reply" && language!==product.language) return conversationReply("clarify",language,product,last) ?? fallback[language];
   if (typeof key==="string" && Object.hasOwn(conversationTopics,key)) {

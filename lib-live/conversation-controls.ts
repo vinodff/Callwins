@@ -58,7 +58,7 @@ export function conversationIntent(input:string):ConversationTopic|undefined {
     if ((aboutName.test(text) || /^(?:మీరు|మిమ్మల్ని|నిన్ను) (?:ఎవరని|ఏమని|ఎలా) పిలవాలి/u.test(text)) && !aboutOther.test(text)) return "agent_name";
     if (bot.test(text) || who.test(text)) return "agent_identity";
   }
-  if (social.test(text)) return "small_talk";
+  if (social.test(text) || /^(?:హలో )?(?:మీరు |నువ్వు )?(?:బానే|బాగానే|బాగా) ఉన్నా(?:రు|వు) కదా(?: అండి)?(?: హలో)?$/u.test(text)) return "small_talk";
 }
 
 // A topic prediction is not evidence that the caller asked for an introduction.
@@ -122,7 +122,8 @@ export function conversationReply(intent:ConversationTopic,language:Language,pro
       return identity;
     case "call_reason": {
       const intro=introduction(language,product);
-      return intro && identity && last===intro ? intro.slice(identity.length).trim() : intro;
+      // Once disclosure has played, answer "why" without another introduction.
+      return intro && identity && last ? intro.slice(identity.length).trim() : intro;
     }
     case "repeat_reply": return last || repeatLine(language);
     case "call_language": return languagePreferenceLine(language);

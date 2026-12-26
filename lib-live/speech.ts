@@ -3,7 +3,7 @@ import type { Language, LiveCallReview, PropertyProject, ShopFacts } from "../li
 import { readCallReview } from "./review";
 import { speakingStyle } from "./conversation-style";
 import type { ProductFacts } from "../lib/product-facts";
-import { directProductReply, evidencePrompt, productPrompt, selectedProductReply, unknownProductAnswer, type ProductMemory } from "./product-dialogue";
+import { directProductReply, evidencePrompt, productPrompt, selectedProductReply, spokenPassage, unknownProductAnswer, type ProductMemory } from "./product-dialogue";
 import type { KnowledgeResult } from "./knowledge-policy";
 import { calledForReason, clearShopPriceQuestion, groundedShopReply, shopIntentInstructions } from "./shop-dialogue";
 
@@ -67,7 +67,10 @@ function recognition(key:string, language:Language, callbacks:RecognitionCallbac
   if (profile==="product" && language==="Telugu") url.searchParams.set("silence_duration_ms","650");
   if (profile==="product" && product) {
     // Hint only public nouns. Never bias recognition towards a command or consent.
-    const terms=[product.name,product.spokenName,"WhatsApp",product.answers.mcq && "MCQ"];
+    // Frequent Telugu name-only finals can drown out the actual question.
+    // Keep acronyms, but don't bias recognition toward the spoken introduction.
+    const names=language==="Telugu" ? [] : [product.name,product.spokenName];
+    const terms=[...names,"WhatsApp",product.answers.mcq && "MCQ"];
     const keywords=terms.filter((s):s is string=>!!s && s.length<=64 && /^[\p{L}\p{M}\p{N} .&+\u200c\u200d-]+$/u.test(s));
     url.searchParams.set("keyterms",JSON.stringify([...new Set(keywords)]));
   }
@@ -178,7 +181,8 @@ export function createSpeechProvider(transports:Transports={}):SpeechProvider {
           if (language==="Hindi") return "टीम से इसकी पुष्टि करनी होगी।";
           return "Our team needs to confirm that first.";
         }
-        const excerpts=snippets.slice(0,3);
+        const excerpts=snippets.filter(s=>spokenPassage(language,s.text)).slice(0,3);
+        if (snippets.length && !excerpts.length && answer) return answer;
         const messages=excerpts.length ? evidencePrompt(history.at(-1)?.content ?? "",memory,excerpts) :
           [...productPrompt(language,product,memory),...history.slice(-10).map(t=>({role:t.role,content:t.content.slice(0,1000)}))];
         // A model can select a saved answer. It cannot write new product facts.

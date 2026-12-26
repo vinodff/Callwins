@@ -20,7 +20,7 @@ export interface HandoffTools {
 
 const lines={
   Telugu:{
-    offer:"మీకు కావాలంటే మా టీమ్‌తో మాట్లాడే వీలుందో చూడనా?",
+    offer:"మా టీమ్‌తో మాట్లాడతారా?",
     connect:"మీ డౌట్ ఏంటో చెప్పి, ఇప్పుడే మా టీమ్‌కి కాల్ కలపమంటారా?",
     trying:"ఒక్క క్షణం అండి, మా టీమ్‌కి ట్రై చేస్తున్నా.",
     later:"ఇప్పుడు మా టీమ్‌తో కనెక్ట్ అవ్వడం కుదరట్లేదు. తర్వాత కాల్ చేయమని చెప్పనా?",
@@ -72,7 +72,7 @@ const callback=/\b(?:call ?back|call me (?:back|later|at|tomorrow|after|on)|call
 const whenWords=/\b(?:today|tomorrow|later today|morning|afternoon|evening|night|any ?time|any day|asap|in \w+ (?:minutes|hours)|next week|(?:mon|tues|wednes|thurs|fri|satur|sun)day|\d{1,2}(?::\d{2})? *(?:am|pm|o clock)|(?:at|after) \d{1,2})\b|ఈ రోజు|ఇవాళ|రేపు|సాయంత్రం|పొద్దున|మధ్యాహ్నం|ఉదయం|ఏ టైమ్|ఎప్పుడైనా|గంట|నిమిషా|\d{1,2} ?కి|कल|आज|सुबह|शाम|बजे|कभी भी|repu|sayantram/u;
 const alternative=/\d(?:[ +()-]*\d){5,}|different (?:phone|number)|another number|వేరే నంబర్|ఇంకో నంబర్|दूसरे नंबर/u;
 const commercial=/\p{N}{3}|\p{Sc}|price|pricing|cost|how much|subscription|website|\bplan\b|https?|ధర|ఎంత|రూపాయ|प्राइस|कीमत|रुपए/iu;
-const unclear=/సరిగ్గా అర్థం కాలేదు|ఇంకోసారి చెప్తారా|వివరంగా చెప్తారా|సరిగ్గా పట్టుకోలేదు|సరిగ్గా వినిపించలేదు|నాకు ష్యూర్|కన్ఫర్మ్ చేయలేను|I missed that|I don.t have (?:a confirmed answer|that information)|पक्की जानकारी|फिर से कहेंगे/iu;
+const unclear=/సరిగ్గా అర్థం కాలేదు|ఇంకోసారి చెప్తారా|వివరంగా చెప్తారా|సరిగ్గా పట్టుకోలేదు|సరిగ్గా వినిపించలేదు|నాకు ష్యూర్|పక్కాగా తెలీదండి|కన్ఫర్మ్ చేయలేను|I missed that|I don.t have (?:a confirmed answer|that information)|पक्की जानकारी|फिर से कहेंगे/iu;
 const priceHeld=/ఆ ధర ఇంకా కన్ఫర్మ్ కాలేదండి|ఆ విషయం మా టీమ్‌తో చెక్ చేయాలండి|That price hasn.t been confirmed yet|Our team needs to confirm that first|इस कीमत की पुष्टि अभी नहीं हुई है|टीम से इसकी पुष्टि करनी होगी/iu;
 
 // Private staff briefing only names broad topics. Never read caller-supplied

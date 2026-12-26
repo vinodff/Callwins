@@ -57,7 +57,20 @@ test("Saaras v4 queues initial audio, accepts sustained mu-law, emits final utte
   assert.deepEqual(transcript,["నా పేరు అను."]);assert.equal(starts,1);assert.equal(ends,1);
   stream.close();stream.close();assert.equal(socket.messages.at(-1)?.event,"end");assert.equal(errors,0);
 });
-test("only Telugu product recognition opts into the shorter end-of-turn wait",()=>{
+  test("Telugu recognition avoids boosting names from the introduction",()=>{
+    const hints:string[][]=[];
+    const provider=createSpeechProvider({env,openSocket:url=>{
+      hints.push(JSON.parse(url.searchParams.get("keyterms") ?? "[]"));
+      return new MemorySocket() as unknown as WebSocket;
+    }});
+    const callbacks={onTranscript:()=>{},onSpeechStart:()=>{},onError:()=>{}};
+    const product={name:"ఇంటర్వ్యూ విన్",spokenName:"మేరా",language:"Telugu" as const,answers:{overview:"టెస్ట్",mcq:"ఉంది."}};
+    provider.openRecognition("Telugu",callbacks,"product",product).close();
+    provider.openRecognition("English",callbacks,"product",product).close();
+    assert.deepEqual(hints[0],["WhatsApp","MCQ"]);
+    assert.ok(hints[1].includes(product.name));
+  });
+  test("only Telugu product recognition opts into the shorter end-of-turn wait",()=>{
   const waits:(string|null)[]=[];
   const provider=createSpeechProvider({env,openSocket:url=>{
     waits.push(url.searchParams.get("silence_duration_ms"));
