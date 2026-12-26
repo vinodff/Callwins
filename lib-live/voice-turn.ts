@@ -18,7 +18,16 @@ export async function liveFacts(lookup:VoiceLookup,product:ProductFacts,question
 export function withheld(language:Language,question:string,knowledge:KnowledgeResult) {
   if (!blockedKnowledgeQuestion(question,knowledge.blocked)) return;
   const price=blockedKnowledgeQuestion(question,["pricing"]);
-  if (language==="Telugu") return price ? "ఆ ధర ఇంకా కన్ఫర్మ్ కాలేదండి." : "ఆ విషయం మా టీమ్‌తో చెక్ చేయాలండి.";
+  if (language==="Telugu") {
+    if (!price) return "ఆ విషయం మా టీమ్‌తో చెక్ చేయాలండి.";
+    // Acknowledge a stated deadline without treating it as a callback time.
+    const text=normalizeSpeech(question);
+    const date=text.match(/(?:^| )((?:ఈ రోజు|ఈరోజు|ఇవాళ|రేపు)(?: (?:పొద్దున|ఉదయం|సాయంత్రం|మధ్యాహ్నం))?) (?:నాకు )?(?:ఉన్నది ఇంటర్వ్యూ|ఇంటర్వ్యూ (?:ఉంది|ఉందండి|ఉన్నది|ఉంటుంది))(?= |$)/u);
+    if (date && /(?:నాకు|నా) /u.test(text) && !/లేదు|కాదు|క్యాన్సిల్|వాయిదా/u.test(text)) {
+      return date[1]+" ఇంటర్వ్యూ అన్నారు కదా. ప్రైస్ ఇంకా కన్ఫర్మ్ కాలేదండి.";
+    }
+    return "ఆ ధర ఇంకా కన్ఫర్మ్ కాలేదండి.";
+  }
   if (language==="Hindi") return price ? "इस कीमत की पुष्टि अभी नहीं हुई है।" : "टीम से इसकी पुष्टि करनी होगी।";
   return price ? "That price hasn’t been confirmed yet." : "Our team needs to confirm that first.";
 }

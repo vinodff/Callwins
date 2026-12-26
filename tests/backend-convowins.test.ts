@@ -9,6 +9,52 @@ import { signAction } from "../lib-live/action-tokens";
 import { requireConvoWins, requestedDetails } from "../lib-live/convowins";
 import { createCallFollowupDialogue, type CallFollowupRequest } from "../lib-live/call-followup";
 import { emptyKnowledge } from "../lib-live/knowledge-policy";
+import { pilotStatus, requireCallLink, resolveCallLink } from "../lib-live/pilot-whatsapp";
+import { gatewayKey } from "../lib-live/workspace";
+
+test("one pilot agent can use a pinned sender without exposing its inbox or granting campaigns access",async t=>{
+  const owner=randomUUID(),agentId=randomUUID(),senderOwner=randomUUID(),link=randomUUID();
+  const phone="+919000000001",website="https://example.com/",sender="1234";
+  const scope={owner,agentId,phone};
+  const grant={...scope,senderOwner,link,website,sender};
+  const email="operator@example.invalid";
+  const config={SUPABASE_URL:"https://example.invalid",SUPABASE_SECRET_KEY:"sb_secret_test",
+    TAALPOST_CALL_ACTIONS_URL:"https://example.invalid",CONVOWINS_CALL_KEY:"s".repeat(64),
+    CALLWINS_FIXED_TEST_OPERATOR_ID:owner,TAALPOST_LIVE_TEST_NUMBERS:phone,TAALPOST_LIVE_OPERATOR_EMAILS:email,
+    CALLWINS_PILOT_WHATSAPP:JSON.stringify(grant)};
+  const before={...process.env};
+  Object.assign(process.env,config);
+  t.after(()=>{for (const k of Object.keys(config)) {if (before[k]===undefined) delete process.env[k];else process.env[k]=before[k];}});
+  let current=link;
+  t.mock.method(globalThis,"fetch",async(url:string,init:RequestInit)=>{
+    if (url.endsWith("/users/"+senderOwner)) return Response.json({id:senderOwner,email,email_confirmed_at:new Date().toISOString()});
+    assert.ok(url.endsWith("/functions/v1/callwins"));
+    const body=JSON.parse(String(init.body));
+    assert.equal(body.action,"status");
+    assert.equal(body.owner,senderOwner);
+    return Response.json({connected:true,link:current,website,sender,latest:{private:"hidden"}});
+  });
+  assert.equal(await pilotStatus(randomUUID()),undefined);
+  assert.equal(await pilotStatus(owner,randomUUID()),undefined);
+  assert.deepEqual(await pilotStatus(owner,agentId),{connected:true,website,agentId,sender,recipient:"0001"});
+  const pinned=await requireCallLink(scope,website);
+  assert.ok(!pinned.includes(link) && !pinned.includes(senderOwner));
+  assert.deepEqual(await resolveCallLink(scope,pinned),{owner:senderOwner,link});
+  await assert.rejects(requireCallLink({...scope,phone:"+919000000002"},website),/connection changed/);
+  await assert.rejects(requireCallLink(scope,"https://wrong.invalid/"),/connection changed/);
+  await assert.rejects(resolveCallLink(scope,pinned,randomUUID()),/connection changed/);
+  for(const change of [{owner:randomUUID()},{agentId:randomUUID()},{phone:"+919000000002"}]){
+    await assert.rejects(resolveCallLink({...scope,...change},pinned),/connection changed/);
+  }
+  current=randomUUID();
+  await assert.rejects(resolveCallLink(scope,pinned),/connection changed/);
+  current=link;
+  process.env.TAALPOST_LIVE_TEST_NUMBERS=phone+",+919000000002";
+  await assert.rejects(resolveCallLink(scope,pinned),/connection changed/);
+  process.env.TAALPOST_LIVE_TEST_NUMBERS=phone;
+  delete process.env.CALLWINS_PILOT_WHATSAPP;
+  await assert.rejects(resolveCallLink(scope,pinned),/connection changed/);
+});
 
 test("bridge uses a verified owner and pins the website even if the connection changes",async t=>{
   const owner=randomUUID(), link=randomUUID(), secret="t".repeat(64);
@@ -83,10 +129,15 @@ test("personalized details use approved facts and never introduce another URL, m
   assert.equal(requestedDetails({product,blocked:[]},["website"],"Telugu").details,"");
 });
 
-test("replay the call through the signed action route with a pending price and a duplicate request",async t=>{
-  const owner=randomUUID(),agentId=randomUUID(),id=randomUUID(),convoLink=randomUUID(),phone="+919000000001";
+for(const pilot of [false,true]) test("signed action with a pending price and a duplicate request, pilot="+pilot,async t=>{
+  const owner=randomUUID(),agentId=randomUUID(),id=randomUUID(),link=randomUUID(),phone="+919000000001";
+  const senderOwner=pilot ? randomUUID() : owner;
+  const convoLink=pilot ? "" : link;
+  const website="https://example.com/",sender="1234";
   const email="owner@example.invalid",expires=Date.now()+60_000,createdAt=new Date().toISOString();
   const config={SUPABASE_URL:"https://example.invalid",SUPABASE_SECRET_KEY:"sb_secret_fixture",SUPABASE_PUBLISHABLE_KEY:"test",
+    ...(pilot ? {CALLWINS_FIXED_TEST_OPERATOR_ID:owner,TAALPOST_LIVE_TEST_NUMBERS:phone,TAALPOST_LIVE_OPERATOR_EMAILS:email,
+      CALLWINS_PILOT_WHATSAPP:JSON.stringify({owner,phone,agentId,senderOwner,sender,link,website})} : {}),
     TAALPOST_CALL_ACTIONS_URL:"https://example.invalid",CONVOWINS_CALL_KEY:"m".repeat(64),
     TAALPOST_TELEPHONY_TOKEN:"a".repeat(64),CALLWINS_KNOWLEDGE_ENABLED:"true"};
   const before={...process.env};
@@ -108,17 +159,21 @@ test("replay the call through the signed action route with a pending price and a
       assert.ok(url.includes("owner=eq."+owner) && url.includes("agent=eq."+agentId));
       return Response.json([{owner,agent:agentId,data:knowledge,revision:1}]);
     }
-    if (url.endsWith("/users/"+owner)) {
+    if (url.endsWith("/users/"+senderOwner)) {
       steps.push("owner");
       abortDuringVerification?.abort();
-      return Response.json({id:owner,email,email_confirmed_at:createdAt});
+      return Response.json({id:senderOwner,email,email_confirmed_at:createdAt});
     }
     assert.ok(url.endsWith("/functions/v1/callwins"));
     steps.push("dispatch");
     assert.equal(new Headers(init.headers).get("x-callwins-signature"),createHmac("sha256",config.CONVOWINS_CALL_KEY).update(String(init.body)).digest("hex"));
-    bridge.push(JSON.parse(String(init.body)));
+    const data=JSON.parse(String(init.body));
+    assert.equal(data.owner,senderOwner);
+    if (pilot && data.action==="status") return Response.json({connected:true,link,website,sender});
+    bridge.push(data);
     return Response.json({status:"accepted"});
   });
+  if (pilot) followup.convoLink=await requireCallLink({owner,agentId,phone},website);
   const token=signAction("call-action",{...followup,owner,call:id,agentId,phone,project:null});
   const send=async (request:Partial<CallFollowupRequest>)=>POST(new NextRequest("http://localhost/api/live/actions",{
     signal:abortDuringVerification?.signal,
@@ -147,7 +202,8 @@ test("replay the call through the signed action route with a pending price and a
   const message=bridge[0];
   assert.deepEqual(steps.slice(-4),["owner","call","approval","dispatch"]);
   assert.equal(message.action,"sendDetails");
-  assert.equal(message.link,convoLink);
+  assert.equal(message.link,link);
+  assert.equal(message.call,pilot ? gatewayKey(owner,id) : id);
   assert.equal(message.phone,phone);
   assert.equal(message.consent,true);
   assert.equal(message.language,"Telugu");

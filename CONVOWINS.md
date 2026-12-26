@@ -14,6 +14,12 @@ Disconnecting invalidates the old link ID. Calls already in progress cannot use 
 
 ## Server setup
 
+### Optional fixed-recipient pilot
+
+When both owners authorize a specific test, set the production-only sensitive variable `CALLWINS_PILOT_WHATSAPP` to a JSON object with `owner`, `agentId`, `phone`, `senderOwner`, `link`, `sender` and `website`. Use the fixed test operator UUID, one agent ID, the sole approved E.164 test number, the sending CallWins operator UUID, the current ConvoWins link UUID, the four-digit sender suffix and the exact connected HTTPS URL. Keep these values out of the repository. The sending operator must remain verified and allowlisted. The scoped route checks the live connection both before the call and at message confirmation. It does not authorize campaigns or disclose the other workspace's inbox. To revoke the pilot, remove the variable and redeploy, or disconnect the source link for immediate revocation.
+
+### Standard connection
+
 1. Apply the ConvoWins migration 20261225160000_callwins.sql and deploy the callwins Edge Function to the project configured in lib-live/convowins.ts. This function verifies its own request signatures.
 2. Set the same dedicated 32-byte random secret, encoded as hex, as CONVOWINS_CALL_KEY in the Edge Function environment and the CallWins production server. Keep it out of browser variables. Configure TAALPOST_CALL_ACTIONS_URL as https://callwins.live/api/live/actions on both the app and hosted voice gateway. Redeploy both when rotating credentials.
 3. Apply the CallWins knowledge migration and enable `CALLWINS_KNOWLEDGE_ENABLED=true` in the app and hosted gateway. Review the product facts and pending commercial changes. Product messages require the ConvoWins connection. Deploy the bridge first, then the app and matching voice gateway together. Drain old calls before switching as the app requires fresh confirmation metadata.

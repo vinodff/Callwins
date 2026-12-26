@@ -96,6 +96,9 @@ const polite=/^(?:thanks|bye|వద్దండి|వద్దు|లేదం�
 export function productSignOff(input:string) {
   const text=clean(input);
   if (!text || text.length>260) return;
+  // A complete request to stop ends the call. A refusal of just the link,
+  // transfer or other offer must leave the rest of the sentence intact.
+  if (/^(?:(?:వద్దు|వద్దండి|వద్దులే|వద్దులెండి|వద్దులేండి|లేదండి|సరే|ఇక|ఇంక|ఇంకా|చాలు|అండి|ప్లీజ్) )*(?:మానేయండి|మానెయ్యండి|ఆపేయండి|ఆపెయ్యండి|ముగించండి|వదిలేయండి|వదిలెయ్యండి)(?: అండి| లెండి)?$/u.test(text)) return "bye";
   const words=text.replace(gratitude," thanks").replace(farewell," bye")
     .replace(/(?:^| )(?:మీ టైమ్కి|a lot|so much|very much|that s all|thats all|got it|for explaining|for your time|వెరీ మచ్)(?= |$)/gu,"")
     .trim().split(/ +/u);
@@ -128,7 +131,11 @@ export function productClosing(language:Language,input:string,lastReply?:string)
     if (language==="English") return "Thanks. I’ve noted the callback request. The time still needs confirmation.";
     if (language==="Hindi") return "ठीक है, दोबारा कॉल का अनुरोध नोट किया है। समय अभी तय नहीं हुआ है। धन्यवाद।";
   }
-  if (/^(?:no |sorry |లేదు |కాదు |ఇప్పుడు |అండి |నేను |ఆ |ఒకసారి )*(?:i m busy|i am busy|busy right now|i ll call (?:you )?(?:later|back)|మళ్ళీ చేస్తా|మళ్లీ చేస్తా|తర్వాత మాట్లాడ|తర్వాత చేస్తా|(?:కొంచెం )?బిజీగా ఉన్న|ఇప్పుడు కుదరదు|अभी व्यस्त|अभी बात नहीं)/u.test(text)) {
+  const rest=text.replace(/^(?:(?:no|sorry|లేదు|లేదండి|వద్దండి|కాదు|ఇప్పుడు|అండి|నేను|ఆ|ఒకసారి) )+/u,"");
+  const busy=/^(?:(?:కొంచెం )?బిజీగా ఉన్నా(?:ను|నండి)?|కుదరదు|i m busy|i am busy|busy right now|अभी व्यस्त(?: हूँ)?|अभी बात नहीं(?: कर सकत[ाी])?)(?: అండి)?$/u;
+  const later=/(?:^| )(?:తర్వాత మాట్లాడ(?:తా|తాను|దాం|ుతాం|ుకుందాం)|తర్వాత చేస్తా|మళ్ళీ చేస్తా|మళ్లీ చేస్తా|i ll call (?:you )?(?:later|back))(?: అండి)?$/u;
+  const beforeLater=rest.replace(later,"");
+  if ((rest && !beforeLater) || busy.test(beforeLater)) {
     if (language==="Telugu") return "ఓకే, నో ప్రాబ్లమ్. థాంక్స్!";
     if (language==="English") return "Of course. Thanks for your time.";
     if (language==="Hindi") return "ठीक है, धन्यवाद।";

@@ -96,6 +96,97 @@ const saved:ProductFacts={name:"ఇంటర్వ్యూ విన్",spoken
     pricing:"20 మినిట్స్‌కి 199 రూపాయలు. 60 మినిట్స్‌కి 499 రూపాయలు. 150 మినిట్స్‌కి 999 రూపాయలు.",
     website:"ఇంటర్వ్యూ విన్ డాట్ లైవ్. ఇంటర్వ్యూ విన్ మధ్యలో స్పేస్ ఇవ్వకండి."}};
 
+// The 96-second call had ten contact events. The caller interrupted the second
+// WhatsApp answer. Replay the last busy turn separately if the new close wins.
+const morningInterview=[
+  "ఆయ్.","మాట్లాడండి.",
+  "ఒకసారి అంటే నాకు రేపు పొద్దున ఉన్నది ఇంటర్వ్యూ, ఎంత ప్రైస్ అవుతుంది అండి దీని?",
+  "పర్లేదండి, మాట్లాడతానండి. సరిగ్గా ఎప్పుడు మా, ఇప్పుడు మాట్లాడే మీ వాళ్ళు ఎప్పుడు ఫ్రీగా ఉంటారో చెప్తారా?",
+  "ఓకే, అట్లీస్ట్ నాకు వాట్సాప్లో ఏమైనా డీటెయిల్స్ పంపుతారా లైక్ వెబ్సైట్ డీటెయిల్స్?",
+  "సరే కానీ నాకు వాట్సాప్లో పంపండి డీటెయిల్స్ అన్నీ.",
+  "వద్దు వద్దు వద్దు వద్దు నాకు లింక్ వద్దండి నాకు వాట్సాప్లో పెట్టండి",
+  "ఇప్పుడు మీరు వాట్సాప్లో పెట్టగలరా లేదా చెప్పండి.",
+  "వద్దులెండి, ఇంక మానేయండి.",
+  "లేదండి, లేదండి, నేను కొంచెం బిజీగా ఉన్నాను, తర్వాత మాట్లాడుతాం.",
+];
+
+test("morning interview replay keeps pricing, availability, WhatsApp corrections and the stop separate",async t=>{
+  const q=morningInterview;
+  const team:HandoffTools={available:async()=>({callbacks:true}),
+    transfer:async()=>assert.fail("no transfer authorized"),callback:async()=>assert.fail("no callback authorized")};
+  const call=await replay(t,{initialCue:q[0],product:saved,team,lookup:async()=>({
+    product:saved,revision:1,blocked:["pricing","offers"],snippets:[],
+  })});
+  const overview=await call.ask(q[1]);
+  const price=await call.ask(q[2]);
+  const timing=await call.ask(q[3]);
+  const first=await call.ask(q[4]);
+  const interrupted=call.checkpoint();
+  call.say(q[5]);
+  const [stale]=await interrupted;
+  const correction=await call.ask(q[6]);
+  call.confirm(stale);
+  const direct=await call.ask(q[7]);
+  const closing=await call.ask(q[8]);
+  const ended=call.stopped();
+  call.say(q[9]);
+  assert.equal(overview,saved.answers.overview);
+  assert.match(price,/రేపు.*ఇంటర్వ్యూ.*కన్ఫర్మ్.*టీమ్/u);
+  assert.doesNotMatch(price,/199|499|999|రూపాయలు/u);
+  assert.match(timing,/ఎప్పుడు.*టైమ్/u);
+  assert.doesNotMatch(timing,/చెక్ చేయాలండి|రిక్వెస్ట్ పెట్టాను/u);
+  assert.match(first,/వాట్సాప్.*పంపలే/u);
+  assert.match(correction,/లింక్ చదవను.*వాట్సాప్.*కుదరట్లేదు/u);
+  assert.match(direct,/^పంపలే/u);
+  assert.doesNotMatch(first+correction+direct,/డాట్ లైవ్|స్పేస్|వెళ్లింది|అర్థం కాలేదు|మళ్లీ చెప్తా/u);
+  assert.match(closing,/బై|థాంక్స్/u);
+  assert.equal(ended,true);
+  assert.deepEqual(call.transcript.filter(x=>x.speaker==="Contact").map(x=>x.text),q.slice(0,-1));
+  assert.equal(call.transcript.at(-1)?.text,closing);
+  const late=await replay(t,{product:saved,team});
+  assert.match(await late.ask(q[9]),/థాంక్స్/u);
+  assert.equal(late.stopped(),true);
+});
+
+test("team timing requests do not authorize actions or relax the free-trial guard",async t=>{
+  const calls:string[]=[];
+  const call=await replay(t,{product:saved,team:{
+    available:async()=>({number:"+12025550124",callbacks:true}),
+    transfer:async()=>{calls.push("transfer");return true;},callback:async()=>{calls.push("callback");},
+  },lookup:async()=>({product:saved,revision:1,blocked:["offers"],snippets:[]})});
+  assert.match(await call.ask("మీ టీమ్ ఎప్పుడు ఫ్రీగా ఉంటుంది?"),/ఎప్పుడు.*కలపమంటారా/u);
+  assert.match(await call.ask("మరి మీ టీమ్ ఫ్రీ ట్రయల్ ఎప్పుడు ఇస్తుంది?"),/టీమ్‌తో చెక్/u);
+  assert.match(await call.ask("లింక్ వద్దు, ప్రైస్ ఎంత?"),/199/u);
+  assert.equal(call.stopped(),false);
+  assert.deepEqual(calls,[]);
+});
+
+test("busy prefaces, product names and product availability are not a goodbye, a deadline or a team request",async t=>{
+  const call=await replay(t,{product:saved,team:{
+    available:async()=>({callbacks:true}),transfer:async()=>assert.fail(),callback:async()=>assert.fail(),
+  },lookup:async()=>({product:saved,revision:1,blocked:["pricing","offers"],snippets:[]})});
+  const price=await call.ask("వద్దండి, ఇప్పుడు కుదరదు కానీ నాకు రేపు ఇంటర్వ్యూ విన్ ప్రైస్ చెప్తారా?");
+  assert.match(price,/ధర ఇంకా.*టీమ్/u);
+  assert.doesNotMatch(price,/రేపు ఇంటర్వ్యూ/u);
+  assert.doesNotMatch(await call.ask("విండోస్ వెర్షన్ ఎప్పుడు అందుబాటులో ఉంటుంది?"),/టైమ్‌కి కాల్|ఫ్రీ అవుతారో/u);
+  assert.match(await call.ask("లేదండి, నేను కొంచెం బిజీగా ఉన్నాను, వాట్సాప్లో డీటెయిల్స్ పంపండి"),/వాట్సాప్.*పంపలే/u);
+  assert.equal(call.stopped(),false);
+});
+
+test("the customer's preferred time requires separate confirmation and keeps the pricing context",async t=>{
+  const savedRequests:string[]=[];
+  const call=await replay(t,{product:saved,team:{
+    available:async()=>({callbacks:true}),transfer:async()=>assert.fail(),
+    callback:async(context,when)=>{savedRequests.push(context.topic+" "+when);},
+  },lookup:async()=>({product:saved,revision:1,blocked:["pricing","offers"],snippets:[]})});
+  await call.ask(morningInterview[2]);
+  assert.match(await call.ask("ఎప్పుడు ఫ్రీగా ఉంటారు?"),/టైమ్/u);
+  assert.match(await call.ask("ఇవాళ సాయంత్రం"),/ఇదే నంబర్/u);
+  assert.deepEqual(savedRequests,[]);
+  assert.match(await call.ask("అవును"),/రిక్వెస్ట్/u);
+  assert.deepEqual(savedRequests,["pricing verification ఇవాళ సాయంత్రం"]);
+});
+
 // Same 20 caller events as the 94-second call, with the personal name omitted.
 // Old agent turns are failure labels, never injected into the new history.
 const noisyTelugu=[

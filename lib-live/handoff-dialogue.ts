@@ -21,6 +21,9 @@ export interface HandoffTools {
 const lines={
   Telugu:{
     offer:"మా టీమ్‌తో మాట్లాడతారా?",
+    hours:"మా వాళ్లు ఎప్పుడు ఫ్రీ అవుతారో నాకు కచ్చితంగా తెలీదండి.",
+    tryNow:"ఇప్పుడు కాల్ కలపమంటారా?",
+    askTime:"మీకు ఏ టైమ్‌కి కాల్ చేయమని చెప్పాలి?",
     connect:"మీ డౌట్ ఏంటో చెప్పి, ఇప్పుడే మా టీమ్‌కి కాల్ కలపమంటారా?",
     trying:"ఒక్క క్షణం అండి, మా టీమ్‌కి ట్రై చేస్తున్నా.",
     later:"ఇప్పుడు మా టీమ్‌తో కనెక్ట్ అవ్వడం కుదరట్లేదు. తర్వాత కాల్ చేయమని చెప్పనా?",
@@ -33,6 +36,9 @@ const lines={
   },
   Hindi:{
     offer:"चाहें तो देखूँ कि हमारी टीम से बात हो सकती है?",
+    hours:"टीम कब खाली होगी, इसका पक्का समय मुझे नहीं पता।",
+    tryNow:"अभी कॉल मिलाकर देखूँ?",
+    askTime:"आपको किस वक़्त कॉल करने को कहूँ?",
     connect:"आपका सवाल बताकर अभी टीम से बात कराऊँ?",
     trying:"एक पल रुकिए, टीम को कॉल लगा रही हूँ।",
     later:"अभी टीम से बात नहीं हो पा रही है। बाद में कॉल करने को कहूँ?",
@@ -45,6 +51,9 @@ const lines={
   },
   English:{
     offer:"Want me to check if you can talk to our team?",
+    hours:"I don’t know exactly when the team will be free.",
+    tryNow:"Should I try connecting you now?",
+    askTime:"What time would work for a callback?",
     connect:"Should I share the topic and try connecting you to our team now?",
     trying:"One moment while I try the team.",
     later:"I can’t get through right now. Would you like a callback instead?",
@@ -63,7 +72,9 @@ const positive=/^(?:yes|yes please|yeah|sure|go ahead|connect me|please do|ok(?:
 const explicitYes=/^(?:yes|yes please|అవును|అవునండి|avunu|हाँ|हां|जी हाँ)(?: అండి| जी)?$/u;
 const allowTransfer=/^(?:(?:yes |please )?connect me(?: now)?|(?:అవును |సరే )?(?:కలపండి|కాల్ కలపండి|కనెక్ట్ చేయండి)|बात करा दीजिए|कनेक्ट कीजिए)(?: please| అండి| जी)?$/u;
 const allowCallback=/^(?:(?:yes |please )?(?:request a callback|call me then)|(?:అవును |సరే )?(?:కాల్ చేయమని చెప్పండి|కాల్ చేయండి|కాల్ బ్యాక్ చేయండి)|कॉल करने को कहिए)(?: please| అండి| जी)?$/u;
-const negative=/\b(?:do not|don t|no|cancel|stop|never|not now)\b|వద్దు|అక్కర్లే|చేయక|చెయ్యక|లేదండి|కాదు|కలపొద్దు|నో థాంక్స్|नहीं|रहने दो|मत करो|vaddu/u;
+// "పర్లేదండి" (that's fine) ends with "లేదండి" (no). Do not drop
+// the question that follows it, or treat this courtesy as consent.
+const negative=/\b(?:do not|don t|no|cancel|stop|never|not now)\b|వద్దు|అక్కర్లే|చేయక|చెయ్యక|(?<!పర్|పరవా)లేదండి|కాదు|కలపొద్దు|నో థాంక్స్|नहीं|रहने दो|मत करो|vaddu/u;
 const decline=/^(?:no|no thanks|no thank you|cancel|stop|not now|don t|వద్దు|వద్దండి|అక్కర్లేదు|లేదండి|కాదు|కలపొద్దు|నో థాంక్స్|नहीं|रहने दो|मत करो|vaddu)(?: please| అండి| जी)?$/u;
 const identity=/\b(?:are you|you are|is this|are they|is it|sound like) (?:a )?(?:human|real|live)|(?:మీరు|నువ్వు|మీరు నిజంగా).{0,12}(?:హ్యూమన్|మనిషి|వ్యక్తి)|आप.{0,10}इंसान/u;
 const otherTopic=/whats? ?app|వా?ట్స|व्हाट्स/u;
@@ -73,7 +84,19 @@ const whenWords=/\b(?:today|tomorrow|later today|morning|afternoon|evening|night
 const alternative=/\d(?:[ +()-]*\d){5,}|different (?:phone|number)|another number|వేరే నంబర్|ఇంకో నంబర్|दूसरे नंबर/u;
 const commercial=/\p{N}{3}|\p{Sc}|price|pricing|cost|how much|subscription|website|\bplan\b|https?|ధర|ఎంత|రూపాయ|प्राइस|कीमत|रुपए/iu;
 const unclear=/సరిగ్గా అర్థం కాలేదు|ఇంకోసారి చెప్తారా|వివరంగా చెప్తారా|సరిగ్గా పట్టుకోలేదు|సరిగ్గా వినిపించలేదు|నాకు ష్యూర్|పక్కాగా తెలీదండి|కన్ఫర్మ్ చేయలేను|I missed that|I don.t have (?:a confirmed answer|that information)|पक्की जानकारी|फिर से कहेंगे/iu;
-const priceHeld=/ఆ ధర ఇంకా కన్ఫర్మ్ కాలేదండి|ఆ విషయం మా టీమ్‌తో చెక్ చేయాలండి|That price hasn.t been confirmed yet|Our team needs to confirm that first|इस कीमत की पुष्टि अभी नहीं हुई है|टीम से इसकी पुष्टि करनी होगी/iu;
+const priceHeld=/(?:ఆ ధర|ప్రైస్) ఇంకా కన్ఫర్మ్ కాలేదండి|ఆ విషయం మా టీమ్‌తో చెక్ చేయాలండి|That price hasn.t been confirmed yet|Our team needs to confirm that first|इस कीमत की पुष्टि अभी नहीं हुई है|टीम से इसकी पुष्टि करनी होगी/iu;
+
+// "Free" here describes the people, not the product. Resolve this before
+// searching commercial facts, without treating the question as permission.
+function asksAvailability(text:string,inContext:boolean) {
+  const staff=/టీమ్|టీం|మీ వాళ్|మీవాళ్|సపోర్ట్|స్టాఫ్|\b(?:team|staff|support)\b|टीम/u.test(text);
+  const implied=inContext && /^(?:(?:మరి|అయితే|వాళ్లు|వాళ్ళు|అండి) )*(?:ఎప్పుడు|ఏ టైమ్|ఎన్ని గంట)|^when (?:are|will) they |^वे कब /u.test(text);
+  if (!staff && !implied) return false;
+  if (!staff && /ఇంటర్వ్యూ|వెర్షన్|విండోస్|టూల్|సాఫ్ట్వేర్|యాప్|ఎంసీక్యూ|\b(?:mcq|version|windows|interview|app|tool)\b/u.test(text)) return false;
+  if (/ట్రయల్|ట్రైయల్|ఆఫర్|ఫ్రీ ప్లాన్|ప్రైస్|ధర|\b(?:trial|plan|offer|price)\b|ट्रायल/u.test(text)) return false;
+  return /ఎప్పుడు|ఏ టైమ్|ఎన్ని గంట|\bwhen\b|what time|कब|कितने बजे/u.test(text) &&
+    /ఫ్రీగా|ఫ్రీ అవు|ఖాళీ|అందుబాటు|అవైలబుల్|మాట్లాడొచ్చు|\b(?:available|free|reach)\b|खाली|उपलब्ध/u.test(text);
+}
 
 // Private staff briefing only names broad topics. Never read caller-supplied
 // text, unapproved prices, phone numbers or agent instructions to the other leg.
@@ -147,14 +170,15 @@ export function createHandoffDialogue(tools:HandoffTools):HandoffDialogue {
       if (negative.test(text)) return decline.test(text) && (previous || offered || wasActive) ? {text:l.cancel} : undefined;
       if (identity.test(text) || otherTopic.test(text)) return;
       if (!text) return;
-      const yes=positive.test(text);
+      const timingQuestion=asksAvailability(text,!!(offered || previous));
+      const yes=positive.test(text) || (!!offered && /^(?:పర్లేదండి |సరే )?మాట్లాడతా(?:ను|నండి)?$/u.test(text));
       const confirmTransfer=previous?.step==="transfer" && (explicitYes.test(text) || allowTransfer.test(text));
       const confirmCallback=previous?.step==="confirm" && (explicitYes.test(text) || allowCallback.test(text));
       const requested=request(text);
       const needsCallback=callback.test(text) || (offered===l.later && yes);
       const time=whenWords.test(text) && text.length<=100 && !commercial.test(input);
       const timingReply=previous?.step==="time" || previous?.step==="confirm" || offered===l.later;
-      if (!requested && !confirmTransfer && !confirmCallback && !(yes && (offered || previous)) &&
+      if (!timingQuestion && !requested && !confirmTransfer && !confirmCallback && !(yes && (offered || previous)) &&
         !(timingReply && (time || alternative.test(input)))) return;
       const context=previous?.context ?? contextFor(turns,language);
       try {
@@ -165,6 +189,11 @@ export function createHandoffDialogue(tools:HandoffTools):HandoffDialogue {
         if (yes && previous?.step==="confirm") return prompt(l.confirm,previous);
         const available=await tools.available();
         if (closed || signal.aborted) return;
+        if (timingQuestion) {
+          if (available.number && !tried) return prompt(l.hours+" "+l.tryNow,{step:"transfer",context,number:available.number});
+          if (available.callbacks) return prompt(l.hours+" "+l.askTime,{step:"time",context});
+          return {text:l.hours};
+        }
         if (needsCallback || timingReply) {
           if (!available.callbacks) return {text:l.unavailable};
           if (alternative.test(input)) return prompt(l.same,{step:"time",context});

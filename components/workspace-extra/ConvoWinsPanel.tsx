@@ -6,9 +6,10 @@ import { api, messageOf } from "../workspace/http";
 
 type Connection = {
   connected:boolean; website?:string; link?:string; issue?:string; sender?:string;
+  pilot?:{sender:string;recipient:string;website:string};
   latest?:{status:string;consent_at:string;messages?:{status:string;body:string;created_at:string;wa_delivered_at?:string;wa_read_at?:string}};
 };
-const endpoint="/api/live/convowins";
+const endpoint="/api/live/convowins?pilot=1";
 
 export function ConvoWinsPanel() {
   const [info,setInfo]=useState<Connection>();
@@ -24,9 +25,9 @@ export function ConvoWinsPanel() {
   async function change(action?:"connect"|"disconnect") {
     setBusy(true);setError("");
     try {
-      const updated=await api<Connection>(endpoint,action ? {action,website,link:info?.link} : undefined);
-      setInfo(action==="disconnect" ? await api<Connection>(endpoint) : updated);
-    } catch(e) {setError(messageOf(e));}
+      if (action) await api<Connection>(endpoint,{action,website,link:info?.link});
+      setInfo(await api<Connection>(endpoint));
+    } catch(e) {setInfo(undefined);setError(messageOf(e));}
     finally {setBusy(false);}
   }
   const latest=info?.latest;
@@ -36,7 +37,8 @@ export function ConvoWinsPanel() {
     <p className="bd-muted">With the caller’s permission, your agent can send one WhatsApp message to the number you called. It includes your website and the product details they asked for. Prices awaiting review stay out of the message.</p>
     <div role="status">
       {busy && !info && "Checking your verified email…"}
-      {info?.issue && <p>{info.issue}</p>}
+      {info?.pilot && <p><strong>Connected for test calls</strong> · WhatsApp ending {info.pilot.sender} to the approved number ending {info.pilot.recipient}. Only the designated agent can send {info.pilot.website} on this route. Campaigns are excluded.</p>}
+      {info?.issue && <p>{info.pilot ? "Workspace-wide WhatsApp is not connected." : info.issue}</p>}
       {info?.sender && <p><strong>{info.connected ? "Connected" : "Ready to connect"}</strong> · WhatsApp ending {info.sender}</p>}
       {info?.website && <p style={{overflowWrap:"anywhere"}}>{info.website}</p>}
       {error && <p role="alert">{error}</p>}

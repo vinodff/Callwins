@@ -30,18 +30,26 @@ export function LiveDial({agent,live,close,onQueued,onNumbersChange,initialConta
   const [confirmed,setConfirmed]=useState(false);
   const [whatsapp,setWhatsApp]=useState(false);
   const [website,setWebsite]=useState("");
+  const [sender,setSender]=useState("");
   const [checking,setChecking]=useState(!!live.callActions?.convoWins && ["English","Hindi","Telugu"].includes(agent.language));
   const [connectionError,setConnectionError]=useState("");
+  const productCall=!!agent.product;
   useEffect(()=>{
-    if (!live.callActions?.convoWins || !["English","Hindi","Telugu"].includes(agent.language)) return;
+    setWebsite("");setSender("");setWhatsApp(false);setConnectionError("");setConfirmed(false);
+    const enabled=!!live.callActions?.convoWins && ["English","Hindi","Telugu"].includes(agent.language);
+    setChecking(enabled);
+    if (!enabled) return;
     let active=true;
-    void api<{connected:boolean;website?:string}>("/api/live/convowins").then(result=>{
+    void api<{connected:boolean;website?:string;sender?:string}>("/api/live/convowins?agent="+encodeURIComponent(agent.id)).then(result=>{
       if (active && result.connected && result.website) {
         setWebsite(result.website);
+        setSender(result.sender ?? "");
+      } else if (active && productCall) {
+        setConnectionError("WhatsApp is unavailable for this agent. Check the sender in Integrations.");
       }
     }).catch(()=>{if(active)setConnectionError("Could not check ConvoWins. Review Integrations before requesting a link.");}).finally(()=>{if(active)setChecking(false);});
     return ()=>{active=false;};
-  },[live.callActions?.convoWins,agent.language]);
+  },[live.callActions?.convoWins,agent.language,agent.id,productCall]);
   const [visits,setVisits]=useState(false);
   const [busy,setBusy]=useState(false);
   const [adding,setAdding]=useState(!initialContact && !numbers.length && canManageRecipients);
@@ -112,6 +120,7 @@ export function LiveDial({agent,live,close,onQueued,onNumbersChange,initialConta
         {["English","Hindi","Telugu"].includes(agent.language) && <>
           {checking && <p role="status">Checking WhatsApp connection…</p>}
           {connectionError && <p role="status">{connectionError}</p>}
+          {sender && <p className="bd-form-note">WhatsApp sender ending {sender}. A message requires the caller’s consent.</p>}
           {(website || (!agent.product && live.callActions?.whatsapp)) && <label className="bd-live-confirm"><input type="checkbox" checked={whatsapp} disabled={busy || checking} onChange={event=>{setWhatsApp(event.target.checked);setConfirmed(false);}}/>{website ? "Send "+(agent.product ? "approved details and " : "")+website+" via ConvoWins after verbal confirmation" : "Send the approved website link if the customer agrees on the call"}</label>}
           {live.callActions?.visits && agent.property && <label className="bd-live-confirm"><input type="checkbox" checked={visits} disabled={busy} onChange={event=>{setVisits(event.target.checked);setConfirmed(false);}}/>Let the customer confirm a site visit or choose a new time</label>}
         </>}

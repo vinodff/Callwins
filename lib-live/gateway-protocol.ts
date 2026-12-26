@@ -271,7 +271,9 @@ export function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, app
         await speech.reply({language,brief:input.brief,history,context:product && (knowledge || memory.topic || memory.device || memory.clarifications)
           ? {product,memory:{...memory},knowledge} : context},signal);
       if (closed || signal.aborted) return;
-      const safe=knowledge && !initial ? withheld(language,possibleAmount(answer) ? "pricing "+answer : answer,knowledge) ?? answer : answer;
+      // The policy reply is already safe. Classifying its own word "price"
+      // again would discard the deadline acknowledged in the first pass.
+      const safe=knowledge && !initial && !held ? withheld(language,possibleAmount(answer) ? "pricing "+answer : answer,knowledge) ?? answer : answer;
       const path:VoicePath=actionReply ? "action" : initial || acknowledgment || feedback ? "control" : held || safe!==answer ? "unverified" :
         product && Object.values(product.answers).some(value=>value && (value===safe || value.includes(safe))) ? "approved" :
         knowledge?.snippets.some(s=>s.text===safe) ? "search" : "model";

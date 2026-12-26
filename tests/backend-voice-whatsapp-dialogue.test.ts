@@ -88,14 +88,52 @@ test("native and mixed natural requests reach a same-number prompt in the active
   }
 });
 
-test("no route or an uncertain provider outcome speaks the approved site and stays honest",async()=>{
+test("an unavailable WhatsApp route offers to speak the site only with permission",async()=>{
   const unavailable=fixture(undefined,false);
-  for (const line of [request,repeat,ambiguous]) {
-    const reply=await unavailable.turn(line);
-    assert.ok(reply!.text.includes(website));
-    assert.equal(reply!.heard,undefined);
-  }
+  const offer=await unavailable.turn(request);
+  assert.match(offer!.text,/పంపలే.*చెప్పనా/u);
+  assert.doesNotMatch(offer!.text,/డాట్ లైవ్/u);
+  assert.equal(await unavailable.turn("అవును"),undefined);
+  (await unavailable.turn(repeat))!.heard!();
+  assert.equal((await unavailable.turn("అవును"))!.text,website);
+  assert.doesNotMatch((await unavailable.turn(ambiguous))!.text,/డాట్ లైవ్|వెళ్లింది/u);
   assert.equal(unavailable.calls.length,0);
+});
+
+test("a split refusal sticks and the following capability question never reads the address",async()=>{
+  const {turn,calls}=fixture(undefined,false);
+  (await turn(request))!.heard!();
+  assert.match((await turn("వద్దు నాకు లింక్ వద్దు"))!.text,/వదిలేద్దాం/u);
+  assert.match((await turn("మీరు పెట్టగలరా లేదా?"))!.text,/^పంపలే/u);
+  assert.doesNotMatch((await turn("వాట్సాప్లో పెట్టండి"))!.text,/డాట్ లైవ్|చెప్పనా/u);
+  assert.equal(calls.length,0);
+});
+
+test("a rejected link or capability question cannot confirm a pending message",async()=>{
+  for (const text of ["లింక్ వద్దండి, నాకు వాట్సాప్లో పెట్టండి","ఇప్పుడు మీరు వాట్సాప్లో పెట్టగలరా లేదా చెప్పండి.",
+    "WhatsApp లో పంపగలరా లేదా?","వాట్సాప్లో పెట్టగలరా?","వాట్సాప్‌లో పంపగలరా?",
+    "Can you send on WhatsApp, yes or no?", "Can you send on WhatsApp or not?"]) {
+    const {calls,turn}=fixture();
+    (await turn(request))!.heard!();
+    const reply=await turn(text);
+    assert.match(reply!.text,/లింక్.*ఈ నంబర్/u);
+    assert.doesNotMatch(reply!.text,/డాట్ లైవ్|వెళ్లింది/u);
+    assert.equal(calls.length,0);
+    await turn("అవును");
+    assert.equal(calls.length,0);
+    (await turn(text))!.heard!();
+    await turn("అవును");
+    assert.equal(calls.length,1);
+    assert.doesNotMatch((await turn(text))!.text,/డాట్ లైవ్/u);
+    assert.equal(calls.length,1);
+  }
+  const {turn,calls}=fixture();
+  (await turn(request))!.heard!();
+  assert.match((await turn("మీరు పెట్టగలరా లేదా?"))!.text,/ఈ నంబర్/u);
+  assert.equal(calls.length,0);
+});
+
+test("an uncertain provider outcome speaks the approved site and stays honest",async()=>{
   for (const status of ["failed","unknown","blocked","unavailable","sending"] as const) {
     const {calls,turn}=fixture(async()=>({status}));
     (await turn(request))!.heard!();

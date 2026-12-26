@@ -12,6 +12,8 @@ import type { LiveCall, Workspace } from "../../../../lib/types";
 import { readAction, signAction, validActionAuthorization, type ActionGrant } from "../../../../lib-live/action-tokens";
 import { listLiveVisitOffers, confirmLiveVisit, type LiveVisitOffer, type LiveVisitResult } from "../../../../lib-live/visit-booking";
 import { convoWins, requestedDetails, whatsAppSelection } from "../../../../lib-live/convowins";
+import { resolveCallLink } from "../../../../lib-live/pilot-whatsapp";
+import { gatewayKey } from "../../../../lib-live/workspace";
 import { lookupKnowledge } from "../../../../lib-live/knowledge";
 import { knowledgeEnabled } from "../../../../lib-live/knowledge-store";
 import { createWhatsAppDelivery, whatsAppEnabled } from "../../../../lib-live/whatsapp";
@@ -72,10 +74,12 @@ export async function POST(req:NextRequest) {
       if (process.env.CALLWINS_DISABLE_WHATSAPP==="true" || !grant.whatsapp || !selection) return json({status:"blocked"});
       if (grant.convoLink) {
         const {language,topics}=selection;
-        const link=grant.convoLink;
         let priceWithheld=false;
         if (req.signal.aborted) return json({status:"blocked"});
-        const result=await convoWins(grant.owner,async()=>{
+        const {owner,link}=await resolveCallLink(grant,grant.convoLink,call.campaignId);
+        // Keep delegated receipts distinct from the sender's own call IDs.
+        const receipt=owner===grant.owner ? grant.call : gatewayKey(grant.owner,grant.call);
+        const result=await convoWins(owner,async()=>{
           const latest=await read(grant.owner);
           allowedCall(latest,grant);
           let details="";
@@ -90,7 +94,7 @@ export async function POST(req:NextRequest) {
             ({details,priceWithheld}=requestedDetails(knowledge,topics,language));
           }
           if (grant.expires<=Date.now() || !whatsAppSelection(data)) throw new ApiError("Confirmation expired.",403);
-          return {link,call:grant.call,phone:grant.phone,language,consent:true,
+          return {link,call:receipt,phone:grant.phone,language,consent:true,
             ...(details ? {action:"sendDetails",details} : {action:"send"})};
         },req.signal);
         return json({status:result.status ?? "unavailable",...(priceWithheld ? {priceWithheld:true} : {})});

@@ -12,6 +12,7 @@ import { ensureContactAllowsCalls, fixedTestOperator, readRecipients, type Works
 import { readCallReview } from "./review";
 import { readAction, signAction, type ActionGrant } from "./action-tokens";
 import { requireConvoWins, bridgeReady } from "./convowins";
+import { requireCallLink } from "./pilot-whatsapp";
 import { whatsAppEnabled } from "./whatsapp";
 
 export type LiveOperator = Profile & {trustedIdentity:boolean};
@@ -123,7 +124,10 @@ export async function submitLiveCall(user:LiveOperator, input:Record<string,unkn
   const name=retry ? undefined : field(input.name,"Contact name",100);
   const agentId=retry ? undefined : field(input.agentId,"Voice agent",100);
   const callerId=retry || input.callerId===undefined ? undefined : phoneNumber(input.callerId);
-  const convoLink=!retry && input.convoWins===true && input.whatsapp===true ? await requireConvoWins(user.id,input.website) : undefined;
+  const convoLink=!retry && input.convoWins===true && input.whatsapp===true
+    ? campaign ? await requireConvoWins(user.id,input.website)
+      : await requireCallLink({owner:user.id,agentId:agentId!,phone:phone!},input.website)
+    : undefined;
   const whatsapp=input.whatsapp===true;
   const visits=input.visits===true;
   const reserved=await update(state=>{
