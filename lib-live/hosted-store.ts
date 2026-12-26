@@ -8,11 +8,12 @@ export interface HostedJob extends Row {
   request_key:string;
   revision:number;
   media_claimed:boolean;
+  media_restart?:"requested"|"issued"|"declined"|null;
   review:LiveCallReview|null;
   charge:LiveCarrierCharge|null;
   handoff?:TransferState|null;
 }
-type JobPatch=Partial<Pick<HostedJob,"transcript"|"status"|"connected"|"carrier"|"summary"|"media_claimed"|"duration"|"review"|"charge"|"handoff">>;
+type JobPatch=Partial<Pick<HostedJob,"transcript"|"status"|"connected"|"carrier"|"summary"|"media_claimed"|"media_restart"|"duration"|"review"|"charge"|"handoff">>;
 async function firstRow(response:Response):Promise<HostedJob|undefined> {
   if (!response.ok) throw new RequestError(503,"The call store is unavailable.");
   const rows:HostedJob[]=await response.json();

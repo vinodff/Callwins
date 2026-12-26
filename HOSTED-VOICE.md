@@ -12,6 +12,12 @@ The Next.js route under `/api/voice` receives Vobiz callbacks and a bidirectiona
 
 ## Verification
 
+Apply the [media startup migration](supabase/migrations/202612260001_media_start.sql) before enabling this version. A WebSocket upgrade alone does not claim the call. The gateway checks the carrier ID and 8 kHz μ-law format on the start frame, then claims the stream using the job revision. It buffers at most 256 frames or 192 KiB while that write completes.
+
+The hosted answer enables one [Vobiz stream reconnect](https://www.vobiz.ai/docs/xml/stream). If the original stream remains unclaimed after 4.5 seconds, a watchdog can request one fresh XML response on the same answered call UUID. It cannot originate another phone call. An unanswered redirect can yield to a late original start after 8 seconds. Acknowledged audio, handoffs and ended calls are excluded. No audio stream is marked successful solely because the call was answered.
+
+With voice metrics enabled, compare the carrier status callbacks and the socket events under `callwins.media`. Look for `socket_open`, `start_received` and `started`, then the first voice frame and playback. A `restart_requested` event indicates that no valid claim was recorded at the deadline. Never copy signed URLs or raw callback payloads into logs.
+
 - Check `GET /api/voice/health` for HTTP 200 and unauthenticated `GET /api/voice/caller-ids` for HTTP 401. Health only checks configuration. Verify that the intended outbound line appears in Integrations.
 - With permission to call and transcribe, open **Voice agents → Place live test call**. Confirm the destination and caller ID. Open **Conversations → Live calls** to check the final status, both speakers and any AI notes. Check **Billing & usage** for the reported carrier amount. Speech provider charges are separate.
 - If a receipt is missing, check the existing conversation and carrier history first. Retrying a request with no previous reservation may place a call. Keep the original request ID. The gateway deduplicates jobs and never automatically redials.

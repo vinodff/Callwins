@@ -15,7 +15,7 @@ async function ready() {
   check("hosted database",remoteMode());
   if (remoteMode()) {
     for (const [table,columns] of [
-      ["callwins_voice_jobs","id,request_key,media_claimed"],
+      ["callwins_voice_jobs","id,request_key,media_claimed,media_restart"],
       ["callwins_knowledge","owner,agent,revision,data:data->runtime,next_sync"],
       ["callwins_voice_jobs","handoff"],
     ]) {

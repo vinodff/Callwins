@@ -108,14 +108,24 @@ export function hangupResult(payload: Record<string,unknown>, connected:number|n
   return {status,seconds,connectedSeconds};
 }
 
-export function streamXml(media:string, limit:number) {
-  return '<Response><Stream bidirectional="true" keepCallAlive="true" audioTrack="inbound" contentType="audio/x-mulaw;rate=8000" streamTimeout="'+limit+'">'+escapeXml(media)+'</Stream><Hangup/></Response>';
+export function streamXml(media:string, limit:number, statusUrl?:string) {
+  const recovery=statusUrl ? ' maxRetries="1" statusCallbackMethod="POST" statusCallbackUrl="'+escapeXml(statusUrl)+'"' : "";
+  return '<Response><Stream bidirectional="true" keepCallAlive="true" audioTrack="inbound" contentType="audio/x-mulaw;rate=8000" streamTimeout="'+limit+'"'+recovery+'>'+escapeXml(media)+'</Stream><Hangup/></Response>';
+}
+
+export function streamStart(event:Record<string,unknown>) {
+  const start=record(event.start),format=record(start.mediaFormat);
+  if (event.event!=="start" || typeof start.streamId!=="string" || !start.streamId || start.streamId.length>128 ||
+      typeof start.callId!=="string" || !uuid.test(start.callId) || format.encoding!=="audio/x-mulaw" || Number(format.sampleRate)!==8000) {
+    throw new RequestError(400,"Unsupported stream");
+  }
+  return {callId:start.callId,streamId:start.streamId};
 }
 
 export function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, append: (turn:Turn)=>void, fail:()=>void, runFollowup?:RunCallFollowup, enabledLanguages?:Language[], limit=callLimit, handoff?:HandoffDialogue, lookup?:VoiceLookup, resume?:string) {
   const input = JSON.parse(job.input) as JobInput;
   const memory:ProductMemory={clarifications:0};
-  let speechEnded=0,started=0;
+  let speechEnded=0,started=Date.now();
   let fragment:string|undefined;
   let offering=false;
   const context=input.property ? {property:input.property,recipientName:input.contactName} : input.shop ? {shop:input.shop} : input.product ? {product:input.product} : undefined;
@@ -305,9 +315,8 @@ export function attachMedia(ws: WebSocket, job: Row, speech: SpeechProvider, app
       if (binary) throw Error("Expected JSON");
       const event=record(JSON.parse(raw.toString()));
       if (event.event==="start") {
-        const start=record(event.start), format=record(start.mediaFormat);
-        if (streamId || typeof start.streamId!=="string" || !start.streamId || start.streamId.length>128 || !uuid.test(String(start.callId)) ||
-            (job.carrier && start.callId!==job.carrier) || format.encoding!=="audio/x-mulaw" || Number(format.sampleRate)!==8000) throw Error("Unsupported stream");
+        const start=streamStart(event);
+        if (streamId || (job.carrier && start.callId!==job.carrier)) throw Error("Unsupported stream");
         streamId=start.streamId;
         clearTimeout(startTimer);
         let recognitionVersion=0;

@@ -16,6 +16,7 @@ import {
   type Config, type JobInput, type Turn
 } from "./gateway-protocol";
 import { changeJob, expireJobs, readJob, reserveJob, type HostedJob } from "./hosted-store";
+import { acceptStream, issueRestart, mediaMetric, recoverSilentCall, type MediaRoute } from "./hosted-media";
 import { createSpeechProvider } from "./speech";
 import { readCallReview } from "./review";
 import { officeTrack } from "./room-tone";
@@ -196,16 +197,9 @@ function hostedHandoff(job:HostedJob,config:Config) {
   });
 }
 
-async function media(id:string,config:Config,resuming=false) {
-  const job=await changeJob(id,row=>{
-    if (resuming && row.status==="connected" && row.carrier && row.handoff?.phase==="resuming") {
-      return {handoff:{...row.handoff,phase:"resumed"}};
-    }
-    if (resuming) throw new RequestError(409,"Resume unavailable.");
-    if (row.status!=="connected" || !row.carrier || row.media_claimed) throw new RequestError(409,"Stream unavailable.");
-    return {media_claimed:true};
-  });
-  return upgradeWebSocket(ws=>{
+function media(id:string,config:Config,route:MediaRoute) {
+  const resuming=route==="resume";
+  return upgradeWebSocket(ws=>acceptStream(ws,id,route,job=>{
     let pending=Promise.resolve();
     let finalWrite:HostedJob|undefined;
     const turns:Turn[]=JSON.parse(job.transcript);
@@ -221,7 +215,7 @@ async function media(id:string,config:Config,resuming=false) {
         if (!active(saved)) finalWrite=saved;
       }).catch(()=>console.error("Call transcript update failed."));
     }
-    const limit=resuming ? Math.max(1,limitSeconds-Math.ceil((Date.now()-job.connected!)/1000)) : limitSeconds;
+    const limit=Math.max(1,limitSeconds-Math.ceil((Date.now()-job.connected!)/1000));
     const language=job.handoff?.language;
     const resume=language==="Telugu" ? "టీమ్‌తో కనెక్ట్ కాలేదండి. నేను లైన్లోనే ఉన్నా. మీకు ఎలా హెల్ప్ చేయను?" :
       language==="Hindi" ? "टीम से बात नहीं हो पाई। मैं यहीं हूँ, बताइए।" :
@@ -232,35 +226,57 @@ async function media(id:string,config:Config,resuming=false) {
     ws.once("close",()=>waitUntil(pending.then(async()=>{
       if (finalWrite) await syncResult(finalWrite,config);
     })));
-  },{maxPayload:32768});
+  }),{maxPayload:32768});
 }
+
+function audioXml(config:Config,job:HostedJob,route:"media"|"reconnected") {
+  const remaining=Math.max(1,limitSeconds-Math.ceil((Date.now()-job.connected!)/1000));
+  return xml(streamXml(callback(config,job.id,route).replace(/^https:/,"wss:"),remaining,callback(config,job.id,"stream-status")));
+}
+
+const streamEvents=new Set(["StartStream","DegradedStream","DroppedStream","StopStream","PlayedStream","ClearedAudio"]);
 
 async function carrier(request:Request,config:Config,id:string,purpose:string) {
   const cap=new URL(request.url).searchParams.get("cap") ?? "";
   if (!uuid.test(id) || !equal(cap,callbackSignature(config.token,id,purpose))) throw new RequestError(403,"Invalid callback.");
-  if ((purpose==="media" || purpose==="resume") && request.method==="GET" && request.headers.get("upgrade")?.toLowerCase()==="websocket") {
-    return media(id,config,purpose==="resume");
+  if ((purpose==="media" || purpose==="resume" || purpose==="reconnected") && request.method==="GET" && request.headers.get("upgrade")?.toLowerCase()==="websocket") {
+    return media(id,config,purpose);
   }
   const transfer=["staff-answer","staff-key","staff-end","staff-room","customer-join","customer-room"].includes(purpose);
-  if (request.method!=="POST" || !transfer && !["ring","answer","hangup"].includes(purpose)) throw new RequestError(405,"Invalid callback method.");
+  if (request.method!=="POST" || !transfer && !["ring","answer","hangup","stream-status","restart"].includes(purpose)) throw new RequestError(405,"Invalid callback method.");
   const data=await payload(request,true);
   const carrier=data.CallUUID;
   if (typeof carrier!=="string" || !uuid.test(carrier)) throw new RequestError(400,"Missing carrier reference.");
+  if (purpose==="stream-status") {
+    // Diagnostics only. A status webhook never confirms playback or authorizes an action.
+    const event=String(data.Event);
+    if (streamEvents.has(event) && event!=="PlayedStream" && event!=="ClearedAudio") {
+      const row=await readJob(id);
+      if (row?.carrier!==carrier) throw new RequestError(403,"Unexpected call.");
+      mediaMetric(event,row.media_restart==="issued" ? "reconnected" : "media");
+    }
+    return json({received:true});
+  }
+  if (purpose==="restart") return audioXml(config,await issueRestart(id,carrier),"reconnected");
   if (transfer) return xml(await handoffEvent(id,purpose,carrier,data,key=>callback(config,id,key),limitSeconds));
   const job=await changeJob(id,row=>{
     if (row.carrier && row.carrier!==carrier) throw new RequestError(403,"Unexpected call.");
     if (!active(row)) return;
     if (purpose==="ring") return row.status==="queued" ? {carrier,status:"ringing",summary:""} : undefined;
-    if (purpose==="answer") return {carrier,status:"connected",connected:row.connected ?? Date.now(),summary:""};
+    if (purpose==="answer") return row.connected ? undefined : {carrier,status:"connected",connected:Date.now(),summary:""};
     const {status,connectedSeconds}=hangupResult(data,row.connected);
     const duration=connectedSeconds ?? (row.connected ? Math.round((Date.now()-row.connected)/1000) : 0);
+    if (row.connected && row.media_claimed===false && row.transcript==="[]") {
+      return {carrier,status:"failed",duration,summary:"The phone connected but the carrier audio stream did not start."};
+    }
     return {carrier,status,duration,summary:row.handoff?.phase==="joined" ?
       "A team member accepted and joined the call." : "Carrier reported "+status+"."};
   });
   if (purpose==="hangup") waitUntil(syncResult(job,config));
   if (purpose!=="answer") return json({received:true});
   if (job.status!=="connected" || job.media_claimed) return xml("<Response><Hangup/></Response>");
-  return xml(streamXml(callback(config,id,"media").replace(/^https:/,"wss:"),limitSeconds));
+  waitUntil(recoverSilentCall(job,config,callback(config,id,"restart")).catch(()=>mediaMetric("watchdog_failed","media")));
+  return audioXml(config,job,job.media_restart==="issued" ? "reconnected" : "media");
 }
 
 export async function hostedGateway(request:Request,path:string[]) {
